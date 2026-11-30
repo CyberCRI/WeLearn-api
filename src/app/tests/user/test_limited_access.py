@@ -59,6 +59,10 @@ class IsLimitedTests(LimitedAccessTestCase):
     def test_google_is_limited(self):
         self.assertTrue(is_limited(user("google")))
 
+    def test_provider_alias_case_does_not_matter(self):
+        self.assertTrue(is_limited(user("GOOGLE")))
+        self.assertTrue(is_limited(user("Google")))
+
     def test_password_login_is_limited(self):
         self.assertTrue(is_limited(user(None)))
 

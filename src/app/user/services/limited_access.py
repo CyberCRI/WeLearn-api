@@ -47,7 +47,10 @@ def is_limited(user: KeycloakUser) -> bool:
     """Google (or another listed IdP) and email/password logins are limited."""
     if user.identity_provider is None:
         return True
-    return user.identity_provider in settings.LIMITED_ACCESS_IDENTITY_PROVIDERS
+    # the IdP alias is case-sensitive in Keycloak and differs between realms ("google",
+    # "GOOGLE"), so the setting matches it whatever its case
+    limited_providers = {p.lower() for p in settings.LIMITED_ACCESS_IDENTITY_PROVIDERS}
+    return user.identity_provider.lower() in limited_providers
 
 
 def is_time_limited(user: KeycloakUser) -> bool:
