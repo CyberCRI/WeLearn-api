@@ -6675,14 +6675,14 @@ files = [
 
 [[package]]
 name = "welearn-database"
-version = "1.5.8.dev0"
+version = "1.5.8"
 description = "All stuff related to relationnal database from the WeLearn project"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "welearn_database-1.5.8.dev0-py3-none-any.whl", hash = "sha256:545b7aea6634f48a85e464b429c47763e7c243d5aee6eafd60663cc965b04936"},
-    {file = "welearn_database-1.5.8.dev0.tar.gz", hash = "sha256:4d0066df6e3a2758e3b19ac9c0686712651772b4f5adaa412791228780ea9deb"},
+    {file = "welearn_database-1.5.8-py3-none-any.whl", hash = "sha256:5ef39e0c6f051671592d50cae7901a222d04802e688a86996087a70f41cdafdb"},
+    {file = "welearn_database-1.5.8.tar.gz", hash = "sha256:e9466f37a16ed14e0b2ad5c73a1be48a0d4378da735f4519e55ecef8d28ee8ce"},
 ]
 
 [package.dependencies]
@@ -7245,4 +7245,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.15"
-content-hash = "e658655ffe41efe11a6baaaecdc1150c43250ce172d1cfad8be47e399c37433c"
+content-hash = "3e6b77465079bc5d16696909c00411916d9cf8684c30e1330fd6e5bfcf24ba4c"
