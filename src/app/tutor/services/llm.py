@@ -185,7 +185,7 @@ def build_messages(
     return [("system", system), ("human", human)]
 
 
-@traceable(name="tutor.structured_call")
+@traceable(name="Tutor structured call")
 async def structured_call(
     prompt_name: str,
     lang: TutorLang,

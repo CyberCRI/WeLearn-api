@@ -80,7 +80,7 @@ def build_extractor_messages(documents: str, lang: TutorLang) -> list[tuple[str,
     ]
 
 
-@traceable(name="tutor.extract_files_summaries")
+@traceable(name="Tutor documents summarization")
 async def extract_files_summaries(
     documents: str, lang: TutorLang
 ) -> ExtractorOutputList:
