@@ -28,7 +28,6 @@ from langsmith import traceable
 from pydantic import BaseModel, ValidationError
 
 from src.app.shared.domain.exceptions import LLMUnavailableError, UnusableLLMOutputError
-from src.app.shared.infra.tracing import TraceName
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.models import TutorLang
@@ -186,7 +185,7 @@ def build_messages(
     return [("system", system), ("human", human)]
 
 
-@traceable(name=TraceName.TUTOR_STRUCTURED_CALL.value)
+@traceable(name="Tutor structured call")
 async def structured_call(
     prompt_name: str,
     lang: TutorLang,
@@ -216,6 +215,7 @@ async def structured_call(
             "prompt": prompt_name,
             "lang": lang,
             "prompt_version": prompt_version(prompt_name),
+            "schema": schema.__name__,
         },
     }
 
@@ -241,6 +241,12 @@ async def structured_call(
             error = type(e).__name__
         else:
             if is_usable is None or is_usable(answer):
+                logger.info(
+                    "tutor_structured_call_success prompt=%s lang=%s attempts=%s",
+                    prompt_name,
+                    lang,
+                    attempt,
+                )
                 return answer
             error = "NotUsable"
         # no content in the logs: the answer may quote the teacher's course

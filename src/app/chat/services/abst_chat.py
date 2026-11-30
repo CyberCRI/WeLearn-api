@@ -39,7 +39,6 @@ from src.app.chat.services.agent import get_resources_about_sustainability
 from src.app.chat.services.helpers import latest_tool_docs
 from src.app.chat.services.thread_access import OWNER_METADATA_KEY
 from src.app.search.services.search import SearchService
-from src.app.shared.infra.tracing import TraceComponent
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
@@ -308,7 +307,7 @@ class AbstractChat(ABC):
         settings = get_settings()
 
         metadata: dict[str, Any] = {
-            "component": TraceComponent.CHAT_AGENT.value,
+            "component": "chat_agent",
             "environment": settings.ENV,
             "thread_id": str(thread_id) if thread_id else None,
             "corpora": list(corpora) if corpora else None,
