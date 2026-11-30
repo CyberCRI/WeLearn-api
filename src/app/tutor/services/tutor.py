@@ -1,7 +1,7 @@
 from langchain_core.runnables import RunnableConfig
-from langchain_mistralai import ChatMistralAI  # type: ignore
 
 from src.app.core.config import Settings
+from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI as ChatMistralAI
 from src.app.shared.utils.utils import extract_doc_info
 from src.app.tutor.domain.models import (
     MessageWithResources,

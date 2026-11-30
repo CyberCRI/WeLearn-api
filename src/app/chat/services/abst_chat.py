@@ -30,7 +30,6 @@ from langchain.messages import HumanMessage  # type: ignore
 from langchain_core.messages import BaseMessage, RemoveMessage  # type: ignore
 from langchain_core.messages.utils import count_tokens_approximately  # type: ignore
 from langchain_core.runnables import RunnableConfig  # type: ignore
-from langchain_mistralai import ChatMistralAI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # type: ignore
 from langgraph.graph.message import REMOVE_ALL_MESSAGES  # type: ignore
 
@@ -39,6 +38,7 @@ from src.app.chat.services.agent import get_resources_about_sustainability
 from src.app.chat.services.helpers import latest_tool_docs
 from src.app.chat.services.thread_access import OWNER_METADATA_KEY
 from src.app.search.services.search import SearchService
+from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI as ChatMistralAI
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
