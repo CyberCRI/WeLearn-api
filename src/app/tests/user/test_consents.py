@@ -10,8 +10,12 @@ from welearn_database.data.models import Consent, InferredUser
 from src.app.core.config import settings
 from src.app.tests.data_collection.sqlite_db import make_sqlite_session_maker
 from src.app.user.domain.models import ConsentPurposes
-from src.app.user.infra.consents import get_latest_consents_sync
+from src.app.user.infra.consents import (
+    get_latest_consents_sync,
+    has_granted_consent_sync,
+)
 from src.app.user.services import account
+from src.app.user.services import consents as consents_service
 from src.main import app
 
 BASE = f"{settings.API_V1_STR}/user/consents"
@@ -31,6 +35,12 @@ def use_consent_db(test: unittest.TestCase):
         s.add_all([InferredUser(id=GUEST), InferredUser(id=ACCOUNT)])
         s.commit()
     return s_maker
+
+
+def checks(enabled: bool):
+    return mock.patch.object(
+        consents_service.settings, "CONSENT_CHECKS_ENABLED", enabled
+    )
 
 
 def body(*choices: tuple[str, bool], source="banner", policy_version="1.1"):
@@ -79,6 +89,18 @@ class LatestConsentsQueryTests(unittest.TestCase):
 
     def test_no_choice(self):
         self.assertEqual(get_latest_consents_sync(GUEST), [])
+        self.assertFalse(has_granted_consent_sync(GUEST, "research"))
+
+    def test_granted_is_the_latest_choice_of_the_purpose(self):
+        now = datetime.now()
+        self.add("research", True, now - timedelta(days=2))
+        self.assertTrue(has_granted_consent_sync(GUEST, "research"))
+
+        self.add("research", False, now - timedelta(days=1))
+        self.add("profile", True, now)
+        self.assertFalse(has_granted_consent_sync(GUEST, "research"))
+        self.assertTrue(has_granted_consent_sync(GUEST, "profile"))
+        self.assertFalse(has_granted_consent_sync(ACCOUNT, "profile"))
 
 
 @mock.patch(
@@ -202,3 +224,28 @@ class ConsentRouteTests(unittest.TestCase):
         ):
             response = client.get(BASE, headers=self.guest_headers)
         self.assertFalse(response.json()["research_collection_active"])
+
+    def institution(self):
+        return client.post(
+            f"{settings.API_V1_STR}/user/institution-data",
+            json={"institution": "LPI", "role": "teacher"},
+            headers=self.guest_headers,
+        )
+
+    @mock.patch("src.app.user.api.router.add_institution_data_to_user_sync")
+    def test_institution_data_needs_a_profile_yes_when_checks_are_on(self, add_data):
+        with checks(True):
+            refused = self.institution()
+            client.post(BASE, headers=self.guest_headers, json=body(("profile", True)))
+            accepted = self.institution()
+
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(refused.json()["detail"]["code"], "CONSENT_REQUIRED")
+        self.assertEqual(accepted.status_code, 200)
+        add_data.assert_called_once_with(GUEST, "LPI", "teacher")
+
+    @mock.patch("src.app.user.api.router.add_institution_data_to_user_sync")
+    def test_institution_data_without_checks(self, add_data):
+        with checks(False):
+            self.assertEqual(self.institution().status_code, 200)
+        add_data.assert_called_once()

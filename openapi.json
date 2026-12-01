@@ -7582,6 +7582,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No yes to the `profile` purpose while consent checks are on (code CONSENT_REQUIRED)"
+          },
           "default": {
             "content": {
               "application/json": {

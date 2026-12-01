@@ -7,6 +7,7 @@ from typing import Any, Literal
 from fastapi import HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from qdrant_client.models import ScoredPoint
+from welearn_database.data.enumeration import ConsentPurpose
 from welearn_database.data.models import QuestionType
 
 from src.app.data_collection.infra.queries import (
@@ -25,6 +26,7 @@ from src.app.shared.domain.documents import EnhancedDocumentSlice
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.models import SyllabusFeedback, TutorSyllabusRequest
+from src.app.user.infra.consents import has_granted_consent_sync
 from src.app.user.infra.queries import get_user_from_session_id
 
 logger = utils_logger(__name__)
@@ -67,21 +69,8 @@ class DataCollection:
 
         return _cache["is_campaign_active"]
 
-    async def register_search_data(
-        self,
-        session_id: uuid.UUID | None,
-        query: str,
-        search_results: list[EnhancedDocumentSlice | ScoredPoint],
-        sdg_filter: list[int] | None = None,
-        corpora: list[str] | None = None,
-        feature: str | None = "search",
-    ) -> uuid.UUID | None:
-        if not self.should_collect:
-            logger.info("data_collection is not enabled.")
-            return None
-
-        logger.info("data_collection is enabled. Registering search data.")
-
+    async def _session_user(self, session_id: uuid.UUID | None) -> uuid.UUID:
+        """The user of the session; 401 without a session or a user."""
         if not session_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -101,6 +90,40 @@ class DataCollection:
                     "code": "USER_NOT_FOUND",
                 },
             )
+        return user_id
+
+    async def _research_consent_given(self, user_id: uuid.UUID) -> bool:
+        """
+        Whether the user's latest research choice is a yes. Always true while
+        CONSENT_CHECKS_ENABLED is off.
+        """
+        if not settings.CONSENT_CHECKS_ENABLED:
+            return True
+        granted = await run_in_threadpool(
+            has_granted_consent_sync, user_id, ConsentPurpose.RESEARCH
+        )
+        if not granted:
+            logger.info("data_collection: no research consent, nothing recorded.")
+        return granted
+
+    async def register_search_data(
+        self,
+        session_id: uuid.UUID | None,
+        query: str,
+        search_results: list[EnhancedDocumentSlice | ScoredPoint],
+        sdg_filter: list[int] | None = None,
+        corpora: list[str] | None = None,
+        feature: str | None = "search",
+    ) -> uuid.UUID | None:
+        if not self.should_collect:
+            logger.info("data_collection is not enabled.")
+            return None
+
+        logger.info("data_collection is enabled. Registering search data.")
+
+        user_id = await self._session_user(session_id)
+        if not await self._research_consent_given(user_id):
+            return None
 
         conversation_id, chat_msg_id = await run_in_threadpool(
             write_user_query, user_id, query, None, feature
@@ -128,25 +151,9 @@ class DataCollection:
 
         logger.info("data_collection is enabled. Registering syllabus search data.")
 
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Session ID not found",
-                    "code": "SESSION_ID_NOT_FOUND",
-                },
-            )
-
-        user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "User not found",
-                    "code": "USER_NOT_FOUND",
-                },
-            )
+        user_id = await self._session_user(session_id)
+        if not await self._research_consent_given(user_id):
+            return None
 
         conversation_id = None
 
@@ -201,25 +208,9 @@ class DataCollection:
 
         logger.info("data_collection is enabled. Registering syllabus update data.")
 
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Session ID not found",
-                    "code": "SESSION_ID_NOT_FOUND",
-                },
-            )
-
-        user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "User not found",
-                    "code": "USER_NOT_FOUND",
-                },
-            )
+        user_id = await self._session_user(session_id)
+        if not await self._research_consent_given(user_id):
+            return None
 
         conversation_id = await run_in_threadpool(
             get_last_syllabus_conversation_id, user_id
@@ -254,25 +245,9 @@ class DataCollection:
 
         logger.info("data_collection is enabled. Registering chat data.")
 
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Session ID not found",
-                    "code": "SESSION_ID_NOT_FOUND",
-                },
-            )
-
-        user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "User not found",
-                    "code": "USER_NOT_FOUND",
-                },
-            )
+        user_id = await self._session_user(session_id)
+        if not await self._research_consent_given(user_id):
+            return None, None
 
         conversation_id, chat_msg_id = await run_in_threadpool(
             write_user_query, user_id, user_query, conversation_id, feature
@@ -293,10 +268,17 @@ class DataCollection:
         self,
         doc_id: uuid.UUID,
         message_id: uuid.UUID,
+        session_id: uuid.UUID | None = None,
     ) -> None:
         if not self.should_collect:
             logger.info("data_collection is not enabled.")
             return
+
+        if settings.CONSENT_CHECKS_ENABLED:
+            # no 401 here, as before: a click without a session is just not recorded
+            user_id = await run_in_threadpool(get_user_from_session_id, session_id)
+            if not user_id or not await self._research_consent_given(user_id):
+                return
 
         logger.info("data_collection is enabled. Registering document click.")
 
@@ -309,25 +291,9 @@ class DataCollection:
 
         logger.info("data_collection is enabled. Registering syllabus download.")
 
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Session ID not found",
-                    "code": "SESSION_ID_NOT_FOUND",
-                },
-            )
-
-        user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "User not found",
-                    "code": "USER_NOT_FOUND",
-                },
-            )
+        user_id = await self._session_user(session_id)
+        if not await self._research_consent_given(user_id):
+            return None
 
         # get last syllabus from the user and update it with the is retrieved event
         syllabus_id = await run_in_threadpool(get_last_syllabus_id_for_user, user_id)

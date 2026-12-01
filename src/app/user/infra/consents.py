@@ -54,3 +54,15 @@ def get_latest_consents_sync(user_id: uuid.UUID) -> list[Consent]:
                 .where(ranked.c.rank == 1)
             )
         )
+
+
+def has_granted_consent_sync(user_id: uuid.UUID, purpose: str) -> bool:
+    """Whether the user's latest choice for `purpose` is a yes (no choice: no)."""
+    with session_maker() as s:
+        granted = s.scalar(
+            select(Consent.granted)
+            .where((Consent.inferred_user_id == user_id) & (Consent.purpose == purpose))
+            .order_by(Consent.created_at.desc(), Consent.id.desc())
+            .limit(1)
+        )
+    return bool(granted)

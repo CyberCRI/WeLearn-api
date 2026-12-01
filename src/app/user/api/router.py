@@ -3,6 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
+from welearn_database.data.enumeration import ConsentPurpose
 
 from src.app.shared.api.errors import retry_later
 from src.app.shared.domain.constants import SESSION_COOKIE_NAME, SESSION_TTL_SECONDS
@@ -55,7 +56,7 @@ from src.app.user.services.account import (
     verify_account_token,
 )
 from src.app.user.services.auth_events import record_logout
-from src.app.user.services.consents import get_consents, save_consents
+from src.app.user.services.consents import get_consents, require_consent, save_consents
 from src.app.user.services.guest_quota import (
     GUEST_QUOTA_RESPONSES,
     NEW_GUEST_RATE_LIMITED_RESPONSES,
@@ -485,6 +486,15 @@ async def get_guest_quota(request: Request) -> GuestQuotaResponse:
     "/institution-data",
     summary="Add institution data to user",
     response_model=InstitutionDataResponse,
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": (
+                "No yes to the `profile` purpose while consent checks are on "
+                "(code CONSENT_REQUIRED)"
+            ),
+        },
+    },
 )
 async def add_institution_data_to_user(request: Request, data: InstitutionData):
     session_uuid = extract_session_cookie(request)
@@ -497,6 +507,7 @@ async def add_institution_data_to_user(request: Request, data: InstitutionData):
         host=host,
         referer=None,
     )
+    await require_consent(user_id, ConsentPurpose.PROFILE)
     await run_in_threadpool(
         add_institution_data_to_user_sync, user_id, data.institution, data.role
     )

@@ -74,6 +74,14 @@ class AccessExpiredError(WeLearnError):
     default_code = "ACCESS_EXPIRED"
 
 
+class ConsentRequiredError(WeLearnError):
+    """Raised when an action needs a privacy choice the user has not agreed to"""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    default_message = "The user has not agreed to this purpose"
+    default_code = "CONSENT_REQUIRED"
+
+
 class UserNotFoundError(WeLearnError):
     """Raised when a user is not found"""
 

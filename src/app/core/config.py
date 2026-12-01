@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # answer 401 ACCOUNT_REQUIRED without a bearer token. Turn on with the
     # client's `auth` feature flag, per environment; off, a guest's cookie is enough
     GUEST_RESTRICTIONS_ENABLED: bool = False
+    # enforce the user's privacy choices: research data (data collection) is only
+    # recorded with a yes to `research`, institution and role only kept with a yes
+    # to `profile`. Turn on once the client asks for these choices
+    CONSENT_CHECKS_ENABLED: bool = False
     # daily guest quotas while GUEST_RESTRICTIONS_ENABLED is on (sliding 24h window
     # per anonymous user, counted in user_related.guest_feature_usage)
     GUEST_CHAT_DAILY_LIMIT: int = 5
