@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.app.core.config import settings
 from src.app.core.lifespan import lifespan
 from src.app.router import api_router, api_tags_metadata
-from src.app.shared.api import health
+from src.app.shared.api import health, version
 from src.app.shared.api.ai_generated import AI_GENERATED_HEADER, AiGeneratedMiddleware
 from src.app.shared.api.errors import (
     UnhandledErrorMiddleware,
@@ -132,7 +132,9 @@ app.add_middleware(
     expose_headers=["X-Guest-Remaining", "Retry-After", AI_GENERATED_HEADER],
 )
 
-app.api_route(path="/", tags=["root"], methods=["GET"])(settings.get_api_version)
+app.api_route(
+    path="/", tags=["root"], methods=["GET"], response_model=version.ApiVersion
+)(version.get_api_version)
 app.include_router(health.router, prefix="/health", tags=["healthcheck"])
 app.include_router(
     api_router,

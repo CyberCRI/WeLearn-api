@@ -466,6 +466,53 @@
         "title": "AgentResponse",
         "type": "object"
       },
+      "ApiVersion": {
+        "properties": {
+          "api_version": {
+            "title": "Api Version",
+            "type": "string"
+          },
+          "db_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Version"
+          },
+          "db_version_expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Version Expected"
+          },
+          "semver": {
+            "title": "Semver",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "api_version",
+          "semver",
+          "db_version",
+          "db_version_expected"
+        ],
+        "title": "ApiVersion",
+        "type": "object"
+      },
       "Body_tutor-extract_files_content": {
         "properties": {
           "files": {
@@ -3672,15 +3719,14 @@
   "paths": {
     "/": {
       "get": {
+        "description": "## API and database versions\n`db_version` differs from `db_version_expected` when a migration is missing on the\ndatabase, or when the image is older than the database.",
         "operationId": "root-get_api_version",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Root-Get Api Version",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ApiVersion"
                 }
               }
             },
