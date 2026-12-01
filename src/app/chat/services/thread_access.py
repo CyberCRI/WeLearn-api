@@ -1,14 +1,17 @@
 """
-Ownership of chat threads.
+Ownership and list of chat threads.
 
-A thread has no table of its own: its owner is written in the LangGraph
-checkpoint metadata. `AbstractChat.agent_message` puts the caller's user id
+The owner of a thread is written in the LangGraph checkpoint metadata. `AbstractChat.agent_message` puts the caller's user id
 under `OWNER_METADATA_KEY` in the run config metadata, and LangGraph copies it
 into every checkpoint the run writes. Every thread access reads the latest
 checkpoint and compares that owner with the caller.
 
 The owner is a user id, not a session id, so a thread survives a session
 renewal and follows a guest who signs in (their user is linked to the account).
+
+Each message of a known user also records the thread in user_related.thread
+(`record_chat_message`), which lists the user's chats. A thread from before
+that list has no row until its next message.
 """
 
 from contextlib import asynccontextmanager
@@ -21,7 +24,14 @@ from fastapi.concurrency import run_in_threadpool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import AsyncRowFactory, DictRow
 
+from src.app.chat.infra.queries import (
+    chat_title,
+    delete_chat_thread_sync,
+    latest_chat_thread_sync,
+    touch_chat_thread_sync,
+)
 from src.app.shared.domain.exceptions import SessionNotFoundError, ThreadNotFoundError
+from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.shared.utils.requests import extract_session_cookie
 from src.app.user.infra.queries import get_user_from_session_id
@@ -141,6 +151,28 @@ async def check_thread_access(
         await ensure_thread_access(memory, thread_id, user_id)
 
 
+async def record_chat_message(
+    thread_id: UUID, user_id: Optional[UUID], query: str
+) -> None:
+    """
+    Record a message of the user in the thread's row, so the chat is listed.
+    Nothing for a caller without a user. A failure is only logged: the list
+    is a convenience, the chat goes on.
+    """
+    if user_id is None:
+        return
+    try:
+        await run_in_threadpool(
+            touch_chat_thread_sync, thread_id, user_id, chat_title(query)
+        )
+    except Exception as e:
+        logger.error(
+            "Chat thread not recorded. thread_id=%s error=%s",
+            thread_id,
+            describe_error(e),
+        )
+
+
 async def find_latest_thread(
     *,
     db_uri: str,
@@ -148,13 +180,38 @@ async def find_latest_thread(
     user_id: UUID,
 ) -> Optional[UUID]:
     """
-    The thread of the user's most recent checkpoint, or None when the user has
-    none. LangGraph orders checkpoints by checkpoint_id DESC, a time-ordered
-    uuid6, so the first one is the newest across all the user's threads.
+    The user's most recently used thread, or None when the user has none.
+
+    Read from the list of chats first. A user whose threads all predate the
+    list (or a failing read) falls back to the newest checkpoint owned by the
+    user.
+    """
+    try:
+        latest = await run_in_threadpool(latest_chat_thread_sync, user_id)
+    except Exception as e:
+        logger.error("Chat thread list unreadable: %s", describe_error(e))
+        latest = None
+    if latest is not None:
+        return latest
+    return await _find_latest_checkpoint_thread(
+        db_uri=db_uri, async_dict_row_factory=async_dict_row_factory, user_id=user_id
+    )
+
+
+async def _find_latest_checkpoint_thread(
+    *,
+    db_uri: str,
+    async_dict_row_factory: AsyncRowFactory[DictRow],
+    user_id: UUID,
+) -> Optional[UUID]:
+    """
+    The thread of the user's most recent checkpoint. LangGraph orders
+    checkpoints by checkpoint_id DESC, a time-ordered uuid6, so the first one
+    is the newest across all the user's threads.
     """
     # ponytail: jsonb `@>` scan of agent_related.checkpoints without an index,
-    # acceptable because it runs once per login. The planned chat_thread table
-    # (CH-1/CH-5) replaces it with an indexed query behind the same contract.
+    # acceptable because it runs once per login, and only for a user with no
+    # listed chat.
     async with _agent_memory(db_uri, async_dict_row_factory) as memory:
         # consumed to the end (one row at most): leaving `alist` early would keep
         # its cursor and the saver lock open until the generator is collected
@@ -178,10 +235,26 @@ async def delete_owned_thread(
 ) -> None:
     """
     Delete the thread's checkpoints, blobs and writes, after checking that the
-    caller owns it (ThreadNotFoundError otherwise). The chat messages recorded
-    in user_related.chat_message are research data and are kept.
+    caller owns it (ThreadNotFoundError otherwise), then its row in the list.
+    The chat messages recorded in user_related.chat_message are research data
+    and are kept.
+
+    A listed thread without checkpoints (a delete that stopped after them, or
+    a first message that failed before any) loses its row alone, so it can
+    always be removed from the list.
     """
     async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        await ensure_thread_owner(memory, thread_id, user_id)
+        try:
+            await ensure_thread_owner(memory, thread_id, user_id)
+        except ThreadNotFoundError:
+            if user_id is None or not await run_in_threadpool(
+                delete_chat_thread_sync, user_id, thread_id
+            ):
+                raise
+            logger.info(
+                "Thread row deleted. thread_id=%s user_id=%s", thread_id, user_id
+            )
+            return
         await memory.adelete_thread(str(thread_id))
-        logger.info("Thread deleted. thread_id=%s user_id=%s", thread_id, user_id)
+    await run_in_threadpool(delete_chat_thread_sync, user_id, thread_id)
+    logger.info("Thread deleted. thread_id=%s user_id=%s", thread_id, user_id)

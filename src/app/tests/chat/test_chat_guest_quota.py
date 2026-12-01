@@ -95,6 +95,10 @@ class ChatGuestQuotaTests(unittest.TestCase):
             patcher = mock.patch(target, **kwargs)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.touch = mock.MagicMock()
+        patcher = mock.patch(f"{THREAD_ACCESS}.touch_chat_thread_sync", self.touch)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         use_guest_usage_db(self, USER_A, USER_B)
         self.client = TestClient(app)
         self.safe_client = TestClient(app, raise_server_exceptions=False)
@@ -233,3 +237,35 @@ class ChatGuestQuotaTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_left(USER_A), LIMIT - 1)
+
+    # --- list of chats -----------------------------------------------------
+
+    def test_answer_records_the_thread_in_the_list(self):
+        thread_id = uuid.uuid4()
+
+        self._ask(HEADERS_A, thread_id=str(thread_id))
+
+        self.touch.assert_called_once_with(thread_id, USER_A, "q")
+
+    def test_stream_records_the_thread_in_the_list(self):
+        response = self._stream(HEADERS_A)
+
+        self.assertEqual(response.status_code, 200)
+        self.touch.assert_called_once()
+        _, user_id, title = self.touch.call_args.args
+        self.assertEqual((user_id, title), (USER_A, "q"))
+
+    def test_refused_question_is_not_listed(self):
+        for _ in range(LIMIT):
+            self._ask(HEADERS_A)
+        self.touch.reset_mock()
+
+        self.assertEqual(self._ask(HEADERS_A).status_code, 403)
+        self.assertEqual(self._stream(HEADERS_A).status_code, 403)
+        self.touch.assert_not_called()
+
+    def test_list_failure_does_not_break_the_chat(self):
+        self.touch.side_effect = RuntimeError("db down")
+
+        self.assertEqual(self._ask(HEADERS_A).status_code, 200)
+        self.assertEqual(self._stream(HEADERS_A).status_code, 200)

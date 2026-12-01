@@ -648,6 +648,70 @@
         "title": "ChatThreadDeletedResponse",
         "type": "object"
       },
+      "ChatThreadRead": {
+        "properties": {
+          "created_at": {
+            "description": "When the chat started.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "thread_id": {
+            "description": "Id of the thread, to reopen it with /chat/history or delete it.",
+            "examples": [
+              "6fca8d02-0bc2-48a5-9c95-4942ca57e651"
+            ],
+            "format": "uuid",
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first question of the chat, on one line and cut to 80 characters.",
+            "examples": [
+              "How can communities improve clean water access?"
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "description": "When its last message was sent.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ChatThreadRead",
+        "type": "object"
+      },
+      "ChatThreadsResponse": {
+        "properties": {
+          "threads": {
+            "description": "The caller's chats, most recently used first.",
+            "items": {
+              "$ref": "#/components/schemas/ChatThreadRead"
+            },
+            "title": "Threads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "threads"
+        ],
+        "title": "ChatThreadsResponse",
+        "type": "object"
+      },
       "ChosenConnection": {
         "properties": {
           "anchor": {
@@ -4319,6 +4383,68 @@
         ]
       }
     },
+    "/api/v1/qna/chat/threads": {
+      "get": {
+        "description": "The caller's chats, most recently used first. Empty without a session. A chat from before this list appears in it at its next message.",
+        "operationId": "qna-get_chat_threads",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatThreadsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Chat Threads",
+        "tags": [
+          "qna"
+        ]
+      }
+    },
     "/api/v1/qna/chat/threads/latest": {
       "get": {
         "description": "Thread of the caller's most recent message, to reopen it after a sign-in on any device. Null without a session or without any thread.",
@@ -4358,7 +4484,7 @@
     },
     "/api/v1/qna/chat/threads/{thread_id}": {
       "delete": {
-        "description": "Delete a thread owned by the caller: its LangGraph checkpoints, blobs and writes. 404 when the thread does not exist, has no recorded owner or belongs to another user.",
+        "description": "Delete a thread owned by the caller: its LangGraph checkpoints, blobs and writes, and its entry in the list of chats. 404 when the thread does not exist, has no recorded owner or belongs to another user.",
         "operationId": "qna-delete_chat_thread",
         "parameters": [
           {
