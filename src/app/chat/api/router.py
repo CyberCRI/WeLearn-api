@@ -3,12 +3,14 @@ from typing import Annotated, Dict, cast
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import AsyncRowFactory, DictRow, dict_row
 
 from src.app.chat.domain import models
+from src.app.chat.infra.queries import list_chat_threads_sync
 from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
 from src.app.chat.services.helpers import latest_tool_docs, linkify_missing_citations
@@ -17,6 +19,7 @@ from src.app.chat.services.thread_access import (
     delete_owned_thread,
     ensure_thread_access,
     find_latest_thread,
+    record_chat_message,
     resolve_caller_user_id,
 )
 from src.app.data_collection.services.data_collection import get_data_collection_service
@@ -127,6 +130,35 @@ async def get_chat_history(
             return res
 
 
+@router.get(
+    "/chat/threads",
+    summary="Chat Threads",
+    description="The caller's chats, most recently used first. Empty without a session. A chat from before this list appears in it at its next message.",
+    response_model=models.ChatThreadsResponse,
+)
+async def get_chat_threads(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> models.ChatThreadsResponse:
+    user_id = await resolve_caller_user_id(request)
+    if user_id is None:
+        return models.ChatThreadsResponse(threads=[])
+
+    rows = await run_in_threadpool(list_chat_threads_sync, user_id, limit, offset)
+    return models.ChatThreadsResponse(
+        threads=[
+            models.ChatThreadRead(
+                thread_id=thread_id,
+                title=title,
+                created_at=created_at,
+                updated_at=updated_at,
+            )
+            for thread_id, title, created_at, updated_at in rows
+        ]
+    )
+
+
 # declared before /chat/threads/{thread_id} so "latest" is never read as an id
 @router.get(
     "/chat/threads/latest",
@@ -150,7 +182,7 @@ async def get_latest_chat_thread(request: Request) -> models.LatestChatThreadRes
 @router.delete(
     "/chat/threads/{thread_id}",
     summary="Delete Chat Thread",
-    description="Delete a thread owned by the caller: its LangGraph checkpoints, blobs and writes. 404 when the thread does not exist, has no recorded owner or belongs to another user.",
+    description="Delete a thread owned by the caller: its LangGraph checkpoints, blobs and writes, and its entry in the list of chats. 404 when the thread does not exist, has no recorded owner or belongs to another user.",
     response_model=models.ChatThreadDeletedResponse,
     responses=THREAD_NOT_FOUND_RESPONSE,
 )
@@ -211,6 +243,7 @@ async def agent_stream_response(
         )
     # counted before the response starts, so a 403 can still be sent
     await quota.consume()
+    await record_chat_message(thread_id, user_id, body.query)
 
     return StreamingResponse(
         content=_stream_agent_response(
@@ -312,6 +345,7 @@ async def agent_response(
                 await ensure_thread_access(memory, thread_id, user_id)
 
             async with quota.spend():
+                await record_chat_message(thread_id, user_id, body.query)
                 res = await chatfactory.agent_message(
                     query=body.query,
                     memory=memory,
