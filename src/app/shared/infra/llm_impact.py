@@ -260,6 +260,7 @@ class ImpactTrackedChatMistralAI(ChatMistralAI):
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
         started = time.perf_counter()
+        completed: float | None = None
         usage: dict[str, int] | None = None
         model = self.model
         for chunk in super()._stream(
@@ -272,8 +273,13 @@ class ImpactTrackedChatMistralAI(ChatMistralAI):
                 else:
                     usage = {key: usage[key] + chunk_usage[key] for key in usage}
             model = chunk.message.response_metadata.get("model_name", model)
+            if chunk.message.response_metadata.get("finish_reason") is not None:
+                completed = time.perf_counter()
             yield chunk
-        _record_impact(run_manager, model, usage, time.perf_counter() - started)
+        latency = (
+            completed if completed is not None else time.perf_counter()
+        ) - started
+        _record_impact(run_manager, model, usage, latency)
 
     async def _astream(
         self,
@@ -283,6 +289,7 @@ class ImpactTrackedChatMistralAI(ChatMistralAI):
         **kwargs: Any,
     ) -> AsyncIterator[ChatGenerationChunk]:
         started = time.perf_counter()
+        completed: float | None = None
         usage: dict[str, int] | None = None
         model = self.model
         async for chunk in super()._astream(
@@ -295,5 +302,10 @@ class ImpactTrackedChatMistralAI(ChatMistralAI):
                 else:
                     usage = {key: usage[key] + chunk_usage[key] for key in usage}
             model = chunk.message.response_metadata.get("model_name", model)
+            if chunk.message.response_metadata.get("finish_reason") is not None:
+                completed = time.perf_counter()
             yield chunk
-        _record_impact(run_manager, model, usage, time.perf_counter() - started)
+        latency = (
+            completed if completed is not None else time.perf_counter()
+        ) - started
+        _record_impact(run_manager, model, usage, latency)

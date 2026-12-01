@@ -1,9 +1,11 @@
 import asyncio
 import json
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 import httpx
+from ecologits.estimations import text_impacts
 from langchain.agents import create_agent
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tracers.langchain import LangChainTracer
@@ -108,12 +110,36 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("".join(chunk.text for chunk in chunks), "hello")
         self.assert_estimate()
 
+    @patch(
+        "src.app.shared.infra.llm_impact.text_impacts",
+        wraps=text_impacts,
+    )
+    def test_stream_latency_excludes_consumer_delay_after_final_chunk(self, estimator):
+        for chunk in self.model.stream("hello", config=self.config):
+            if chunk.response_metadata.get("finish_reason") is not None:
+                time.sleep(0.2)
+
+        self.assertLess(estimator.call_args.kwargs["request_latency"], 0.1)
+
     async def test_async_stream_records_impact_without_changing_chunks(self):
         chunks = [
             chunk async for chunk in self.model.astream("hello", config=self.config)
         ]
         self.assertEqual("".join(chunk.text for chunk in chunks), "hello")
         self.assert_estimate()
+
+    @patch(
+        "src.app.shared.infra.llm_impact.text_impacts",
+        wraps=text_impacts,
+    )
+    async def test_async_stream_latency_excludes_consumer_delay_after_final_chunk(
+        self, estimator
+    ):
+        async for chunk in self.model.astream("hello", config=self.config):
+            if chunk.response_metadata.get("finish_reason") is not None:
+                await asyncio.sleep(0.2)
+
+        self.assertLess(estimator.call_args.kwargs["request_latency"], 0.1)
 
     async def test_event_stream_records_model_run(self):
         events = [
