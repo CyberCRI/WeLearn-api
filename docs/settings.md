@@ -16,6 +16,7 @@ of `k8s/welearn-api/values.<env>.yaml`, else `values.yaml`, else its default in
 | `LANGSMITH_TRACING_ENABLED` | `true` | `true` | `true` | `false` | Traces of the LangChain calls sent to LangSmith, in LANGSMITH_PROJECT |
 | `SMTP_STARTTLS` | _true_ | _true_ | `true` | `true` | Upgrade the SMTP connection with STARTTLS (off only for a local Mailpit) |
 | `GUEST_RESTRICTIONS_ENABLED` | `true` | `true` | `true` | `false` | Account-only features (bookmarks, bibliography export, syllabus download) answer 401 ACCOUNT_REQUIRED without a bearer token. |
+| `CONSENT_CHECKS_ENABLED` | _false_ | _false_ | _false_ | `false` | Enforce the user's privacy choices: research data (data collection) is only recorded with a yes to `research`, institution and role only kept with a yes to `profile`. |
 | `LIMITED_ACCESS_ENABLED` | `true` | `true` | `true` | `false` | Time-limited accounts: a login through one of LIMITED_ACCESS_IDENTITY_PROVIDERS (Keycloak IdP aliases), or with an email and password, gets LIMITED_ACCESS_DAYS from its first login, stored in the Keycloak user attribute "welearn_access_until". |
 
 ### Limits

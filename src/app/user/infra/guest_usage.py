@@ -12,6 +12,7 @@ from welearn_database.data.models import Feature, GuestFeatureUsage, InferredUse
 
 from src.app.shared.domain.exceptions import UserNotFoundError
 from src.app.shared.infra.db import session_maker
+from src.app.shared.infra.queries import get_feature_id
 
 # (feature title, action)
 UsageKey = tuple[str, str]
@@ -40,15 +41,6 @@ def get_guest_usage_sync(
         return used, oldest
 
 
-def _feature_id(s, title: str) -> uuid.UUID:
-    feature_id = s.execute(
-        select(Feature.id).where(Feature.title == title)
-    ).scalar_one_or_none()
-    if feature_id is None:
-        raise LookupError(f"Feature {title!r} is missing from user_related.feature")
-    return feature_id
-
-
 def _insert_usage(s, user_id: uuid.UUID, key: UsageKey, now: datetime) -> uuid.UUID:
     title, action = key
     usage_id = uuid.uuid4()
@@ -56,7 +48,7 @@ def _insert_usage(s, user_id: uuid.UUID, key: UsageKey, now: datetime) -> uuid.U
         GuestFeatureUsage(
             id=usage_id,
             inferred_user_id=user_id,
-            feature_id=_feature_id(s, title),
+            feature_id=get_feature_id(s, title),
             action=action,
             created_at=now,
         )

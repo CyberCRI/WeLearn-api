@@ -50,6 +50,34 @@ class ResolveCallerUserIdTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
 
 
+class RecordChatMessageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_records_the_thread_with_its_title(self):
+        thread_id, user_id = uuid.uuid4(), uuid.uuid4()
+        with mock.patch(f"{MODULE}.touch_chat_thread_sync") as touch:
+            await thread_access.record_chat_message(
+                thread_id, user_id, "  Clean\n water?  "
+            )
+
+        touch.assert_called_once_with(thread_id, user_id, "Clean water?")
+
+    async def test_nothing_without_user(self):
+        with mock.patch(f"{MODULE}.touch_chat_thread_sync") as touch:
+            await thread_access.record_chat_message(uuid.uuid4(), None, "q")
+
+        touch.assert_not_called()
+
+    async def test_failure_is_only_logged(self):
+        with (
+            mock.patch(
+                f"{MODULE}.touch_chat_thread_sync", side_effect=RuntimeError("down")
+            ),
+            mock.patch(f"{MODULE}.logger") as logger,
+        ):
+            await thread_access.record_chat_message(uuid.uuid4(), uuid.uuid4(), "q")
+
+        logger.error.assert_called_once()
+
+
 class EnsureThreadAccessTests(unittest.IsolatedAsyncioTestCase):
     """Runs a real LangGraph graph through `AbstractChat.agent_message`, so the
     owner goes through the run config metadata into the checkpoint the way it

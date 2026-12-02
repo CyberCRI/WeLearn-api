@@ -84,7 +84,8 @@ class ApiVersionTests(unittest.TestCase):
         from src.main import app
 
         # no `with`: the lifespan (models, database) is not needed here
-        response = TestClient(app).get("/")
+        with patch("src.app.shared.api.version._read_db_version", return_value="1_5_8"):
+            response = TestClient(app).get("/")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["semver"], settings.APP_VERSION)

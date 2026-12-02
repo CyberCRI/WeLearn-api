@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from enum import Enum
 from typing import TypedDict
 
@@ -86,4 +87,24 @@ class ChatThreadDeletedResponse(BaseModel):
     thread_id: uuid.UUID = Field(
         description="Id of the deleted thread.",
         examples=["6fca8d02-0bc2-48a5-9c95-4942ca57e651"],
+    )
+
+
+class ChatThreadRead(BaseModel):
+    thread_id: uuid.UUID = Field(
+        description="Id of the thread, to reopen it with /chat/history or delete it.",
+        examples=["6fca8d02-0bc2-48a5-9c95-4942ca57e651"],
+    )
+    title: str | None = Field(
+        default=None,
+        description="The first question of the chat, on one line and cut to 80 characters.",
+        examples=["How can communities improve clean water access?"],
+    )
+    created_at: datetime = Field(description="When the chat started.")
+    updated_at: datetime = Field(description="When its last message was sent.")
+
+
+class ChatThreadsResponse(BaseModel):
+    threads: list[ChatThreadRead] = Field(
+        description="The caller's chats, most recently used first."
     )

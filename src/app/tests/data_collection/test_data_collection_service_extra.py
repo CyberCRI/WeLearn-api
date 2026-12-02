@@ -388,3 +388,74 @@ class TestRegisterFormAnswer(_ServiceTestBase):
             self.register_form.call_args_list,
             [call("form", "question?", "answer", QuestionType.CHECKBOX, session_id)],
         )
+
+
+class TestResearchConsent(_ServiceTestBase):
+    """With CONSENT_CHECKS_ENABLED, research data needs the user's yes."""
+
+    def setUp(self):
+        super().setUp()
+        self.granted = self._patch("has_granted_consent_sync")
+        self.write_user_query.return_value = (uuid.uuid4(), uuid.uuid4())
+
+    def checks(self, enabled: bool):
+        return patch(f"{MODULE}.settings.CONSENT_CHECKS_ENABLED", enabled)
+
+    async def register_everything(self, session_id):
+        self.get_last_conv.return_value = uuid.uuid4()
+        self.get_last_syllabus_id.return_value = uuid.uuid4()
+        await self.dc.register_search_data(session_id, "query", [_doc()])
+        await self.dc.register_syllabus_data(
+            session_id, _syllabus_request(), "answer", "syllabus_creation"
+        )
+        await self.dc.register_syllabus_update(session_id, "content")
+        await self.dc.register_chat_data(session_id, "q", None, "a", [])
+        await self.dc.register_syllabus_download(session_id)
+
+    async def test_without_a_yes_nothing_is_written(self):
+        self.granted.return_value = False
+        session_id = uuid.uuid4()
+
+        with self.checks(True):
+            await self.register_everything(session_id)
+            chat = await self.dc.register_chat_data(session_id, "q", None, "a", [])
+            with patch(f"{MODULE}.update_returned_document_click") as click:
+                await self.dc.register_document_click(
+                    uuid.uuid4(), uuid.uuid4(), session_id
+                )
+
+        self.assertEqual(chat, (None, None))
+        self.assert_nothing_written()
+        click.assert_not_called()
+        self.granted.assert_called_with(self.user_id, "research")
+
+    async def test_with_a_yes_everything_is_written(self):
+        self.granted.return_value = True
+
+        with self.checks(True):
+            await self.register_everything(uuid.uuid4())
+            with patch(f"{MODULE}.update_returned_document_click") as click:
+                await self.dc.register_document_click(
+                    uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+                )
+
+        self.assertEqual(self.write_user_query.call_count, 4)
+        self.write_returned_docs.assert_called()
+        self.update_retrieved.assert_called_once()
+        click.assert_called_once()
+
+    async def test_a_click_without_a_session_is_skipped(self):
+        self.get_user.return_value = None
+
+        with self.checks(True):
+            with patch(f"{MODULE}.update_returned_document_click") as click:
+                await self.dc.register_document_click(uuid.uuid4(), uuid.uuid4())
+
+        click.assert_not_called()
+
+    async def test_checks_off_does_not_look_up_the_choice(self):
+        with self.checks(False):
+            await self.register_everything(uuid.uuid4())
+
+        self.granted.assert_not_called()
+        self.assertEqual(self.write_user_query.call_count, 4)

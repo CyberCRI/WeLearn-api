@@ -3,7 +3,8 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from welearn_database.data.enumeration import ConsentPurpose, ConsentSource
 
 # basic shape check; Keycloak validates the address itself
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -156,3 +157,62 @@ class GuestQuotaResponse(BaseModel):
     files: GuestFeatureQuota | None = None
     # changes proposed for a sustainability connection (syllabus v2)
     adaptation: GuestFeatureQuota | None = None
+
+
+class ConsentChoice(BaseModel):
+    purpose: ConsentPurpose
+    granted: bool
+
+
+class ConsentsRequest(BaseModel):
+    """
+    The user's choices, each recorded as a new row: a refusal too. Only the
+    purposes sent are recorded; the others keep their latest choice.
+    """
+
+    choices: list[ConsentChoice] = Field(min_length=1, max_length=len(ConsentPurpose))
+    # the privacy policy version the user was shown
+    policy_version: Annotated[
+        str, Field(max_length=32), AfterValidator(required_single_line)
+    ]
+    # where the choice was made
+    source: ConsentSource
+
+    @field_validator("choices")
+    @classmethod
+    def one_choice_per_purpose(cls, choices: list[ConsentChoice]):
+        purposes = [choice.purpose for choice in choices]
+        if len(set(purposes)) != len(purposes):
+            raise ValueError("Each purpose may appear only once")
+        return choices
+
+
+class ConsentState(BaseModel):
+    """The choice in force for a purpose: the latest one recorded."""
+
+    granted: bool
+    policy_version: str
+    source: ConsentSource
+    created_at: datetime
+
+
+class ConsentPurposes(BaseModel):
+    """One field per ConsentPurpose; null when the user has never chosen."""
+
+    # usage measurement (Mixpanel events)
+    audience: ConsentState | None = None
+    # session recordings (Mixpanel)
+    replay: ConsentState | None = None
+    # content loaded from a third party, such as The Conversation
+    third_party_content: ConsentState | None = None
+    # research collection during workshops
+    research: ConsentState | None = None
+    # the institution and role given on the first visit
+    profile: ConsentState | None = None
+
+
+class ConsentsResponse(BaseModel):
+    purposes: ConsentPurposes
+    # whether this origin collects research data now (origin prefix and active
+    # campaign), so the client knows whether to ask for the research choice
+    research_collection_active: bool

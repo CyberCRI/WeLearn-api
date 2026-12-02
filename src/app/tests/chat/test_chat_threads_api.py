@@ -1,5 +1,6 @@
 import unittest
 import uuid
+from datetime import datetime
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -12,6 +13,7 @@ from src.main import app
 
 QNA_URL = f"{settings.API_V1_STR}/qna"
 LATEST_URL = f"{QNA_URL}/chat/threads/latest"
+THREADS_URL = f"{QNA_URL}/chat/threads"
 HEADERS = {"X-API-Key": "test"}
 THREAD_ACCESS = "src.app.chat.services.thread_access"
 
@@ -66,6 +68,9 @@ class ChatThreadsRouteTests(unittest.TestCase):
         self.saver.aget_tuple = mock.AsyncMock(return_value=None)
         self.saver.adelete_thread = mock.AsyncMock()
         self.saver.alist = _alist()
+        self.latest_row = mock.MagicMock(return_value=None)
+        self.delete_row = mock.MagicMock(return_value=False)
+        self.list_rows = mock.MagicMock(return_value=[])
         for target, kwargs in (
             (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
             (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
@@ -73,13 +78,88 @@ class ChatThreadsRouteTests(unittest.TestCase):
                 f"{THREAD_ACCESS}.get_user_from_session_id",
                 {"side_effect": _user_of_session},
             ),
+            (f"{THREAD_ACCESS}.latest_chat_thread_sync", {"new": self.latest_row}),
+            (f"{THREAD_ACCESS}.delete_chat_thread_sync", {"new": self.delete_row}),
+            ("src.app.chat.api.router.list_chat_threads_sync", {"new": self.list_rows}),
         ):
             patcher = mock.patch(target, **kwargs)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.client = TestClient(app)
 
+    # --- GET /chat/threads --------------------------------------------------
+
+    def test_list_returns_the_callers_threads(self):
+        thread_id = uuid.uuid4()
+        created, updated = datetime(2026, 12, 1, 9, 0), datetime(2026, 12, 1, 9, 5)
+        self.list_rows.return_value = [(thread_id, "Clean water?", created, updated)]
+
+        response = self.client.get(
+            THREADS_URL, params={"limit": 10, "offset": 20}, headers=HEADERS_A
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "threads": [
+                    {
+                        "thread_id": str(thread_id),
+                        "title": "Clean water?",
+                        "created_at": "2026-12-01T09:00:00",
+                        "updated_at": "2026-12-01T09:05:00",
+                    }
+                ]
+            },
+        )
+        self.list_rows.assert_called_once_with(USER_A, 10, 20)
+
+    def test_list_defaults_to_the_first_50(self):
+        self.client.get(THREADS_URL, headers=HEADERS_A)
+
+        self.list_rows.assert_called_once_with(USER_A, 50, 0)
+
+    def test_list_without_session_is_empty_without_db(self):
+        for headers in (HEADERS, {**HEADERS, "X-Session-Id": str(uuid.uuid4())}):
+            with self.subTest(headers=headers):
+                response = self.client.get(THREADS_URL, headers=headers)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"threads": []})
+        self.list_rows.assert_not_called()
+
+    def test_list_rejects_out_of_range_paging(self):
+        for params in ({"limit": 0}, {"limit": 101}, {"offset": -1}):
+            with self.subTest(params=params):
+                response = self.client.get(
+                    THREADS_URL, params=params, headers=HEADERS_A
+                )
+
+                self.assertEqual(response.status_code, 422)
+        self.list_rows.assert_not_called()
+
     # --- GET /chat/threads/latest -------------------------------------------
+
+    def test_latest_reads_the_list_first(self):
+        thread_id = uuid.uuid4()
+        self.latest_row.return_value = thread_id
+
+        response = self.client.get(LATEST_URL, headers=HEADERS_A)
+
+        self.assertEqual(response.json(), {"thread_id": str(thread_id)})
+        self.latest_row.assert_called_once_with(USER_A)
+        self.connect.assert_not_awaited()
+
+    def test_latest_falls_back_to_checkpoints_when_the_list_fails(self):
+        thread_id = uuid.uuid4()
+        self.latest_row.side_effect = RuntimeError("db down")
+        self.saver.alist = _alist(
+            _checkpoint({thread_access.OWNER_METADATA_KEY: str(USER_A)}, thread_id)
+        )
+
+        response = self.client.get(LATEST_URL, headers=HEADERS_A)
+
+        self.assertEqual(response.json(), {"thread_id": str(thread_id)})
 
     def test_latest_returns_the_callers_latest_thread(self):
         thread_id = uuid.uuid4()
@@ -143,6 +223,18 @@ class ChatThreadsRouteTests(unittest.TestCase):
             {"configurable": {"thread_id": str(thread_id)}}
         )
         self.saver.adelete_thread.assert_awaited_once_with(str(thread_id))
+        self.delete_row.assert_called_once_with(USER_A, thread_id)
+
+    def test_delete_listed_thread_without_checkpoints_removes_its_row(self):
+        thread_id = uuid.uuid4()
+        self.delete_row.return_value = True
+
+        response = self._delete(thread_id)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"thread_id": str(thread_id)})
+        self.delete_row.assert_called_once_with(USER_A, thread_id)
+        self.saver.adelete_thread.assert_not_awaited()
 
     def _assert_not_found(self, response):
         self.assertEqual(response.status_code, 404)
@@ -171,6 +263,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
 
         self._assert_not_found(self._delete(uuid.uuid4(), headers=HEADERS))
         self.saver.aget_tuple.assert_not_awaited()
+        self.delete_row.assert_not_called()
 
     def test_delete_latest_is_not_a_thread_id(self):
         response = self.client.delete(LATEST_URL, headers=HEADERS_A)
@@ -222,6 +315,7 @@ class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
         for target, kwargs in (
             (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
             (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.latest_chat_thread_sync", {"return_value": None}),
         ):
             patcher = mock.patch(target, **kwargs)
             patcher.start()
@@ -234,7 +328,7 @@ class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
             user_id=USER_A,
         )
 
-    async def test_returns_the_thread_of_the_first_checkpoint(self):
+    async def test_falls_back_to_the_thread_of_the_first_checkpoint(self):
         thread_id = uuid.uuid4()
         self.saver.alist = _alist(_checkpoint({}, thread_id))
 
