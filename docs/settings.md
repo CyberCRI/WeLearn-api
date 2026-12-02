@@ -14,6 +14,7 @@ of `k8s/welearn-api/values.<env>.yaml`, else `values.yaml`, else its default in
 | `TUTOR_SINGLE_PASS` | `true` | `true` | `true` | `true` | Old tutor: one structured LLM call instead of the 3-agent chain (False = revert) |
 | `MCP_ENABLED` | `true` | `true` | `true` | `true` | Exposes get_corpus_list and search_by_document to MCP clients at /mcp |
 | `LANGSMITH_TRACING_ENABLED` | `true` | `true` | `true` | `false` | Traces of the LangChain calls sent to LangSmith, in LANGSMITH_PROJECT |
+| `SDG_CLASSIFIER_ENABLED` | _false_ | _false_ | _false_ | `false` | Whether /search/sdg_classify calls the SDG classifier; off, it answers no SDG without calling it. |
 | `SMTP_STARTTLS` | _true_ | _true_ | `true` | `true` | Upgrade the SMTP connection with STARTTLS (off only for a local Mailpit) |
 | `GUEST_RESTRICTIONS_ENABLED` | `true` | `true` | `true` | `false` | Account-only features (bookmarks, bibliography export, syllabus download) answer 401 ACCOUNT_REQUIRED without a bearer token. |
 | `CONSENT_CHECKS_ENABLED` | _false_ | _false_ | _false_ | `false` | Enforce the user's privacy choices: research data (data collection) is only recorded with a yes to `research`, institution and role only kept with a yes to `profile`. |
