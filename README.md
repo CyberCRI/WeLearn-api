@@ -150,6 +150,27 @@ poetry run uvicorn app.main:app --reload
 
 The app will be available at http://localhost:8000/.
 
+### LLM environmental estimates
+
+When LangSmith tracing is enabled (`LANGSMITH_TRACING_ENABLED=true`), completed
+LangChain Mistral model calls include an `ecologits` object in their LangSmith
+metadata. It contains estimated energy, greenhouse gas emissions and other
+impacts, including any EcoLogits warnings or errors. This covers chat and
+LangChain tutor calls, including streaming; BAML calls are not covered.
+
+To inspect an estimate in LangSmith, select the individual Mistral model run
+(the child of a tutor operation or chat agent) and open its metadata. In the
+full run JSON, estimates live at `extra.metadata.ecologits`, not in the
+`outputs.generations` or `llm_output` token-usage fields. Restart the API after
+updating the instrumentation; existing traces are not backfilled.
+
+EcoLogits estimates are not measurements. They use the model, token usage,
+request latency and provider's default data-center assumptions. A missing token
+usage or unsupported model is reported in the run metadata and logs, not as a
+zero estimate. EcoLogits currently does not model input-token impacts; failed
+calls, cache hits and incomplete streams may not have an estimate. See the
+[EcoLogits methodology](https://ecologits.ai/latest/methodology/).
+
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:
 

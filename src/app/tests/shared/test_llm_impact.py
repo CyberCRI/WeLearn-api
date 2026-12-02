@@ -1,0 +1,304 @@
+import asyncio
+import json
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+import httpx
+from ecologits.estimations import text_impacts
+from langchain.agents import create_agent
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tracers.langchain import LangChainTracer
+from langsmith.utils import get_env_var
+from pydantic import BaseModel, SecretStr
+
+from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI
+
+
+def _transport(request):
+    body = json.loads(request.content)
+    if body.get("stream"):
+        chunks = [
+            {
+                "model": "mistral-small-latest",
+                "choices": [
+                    {"index": 0, "delta": {"role": "assistant", "content": "hello"}}
+                ],
+            },
+            {
+                "model": "mistral-small-latest",
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 3,
+                    "total_tokens": 13,
+                },
+            },
+        ]
+        events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+        return httpx.Response(
+            200,
+            text=events + "data: [DONE]\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+    return httpx.Response(
+        200,
+        json={
+            "model": "mistral-small-latest",
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "hello"},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13},
+        },
+    )
+
+
+class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        transport = httpx.MockTransport(_transport)
+        self.client = httpx.Client(
+            base_url="https://example.invalid", transport=transport
+        )
+        self.async_client = httpx.AsyncClient(
+            base_url="https://example.invalid", transport=transport
+        )
+        self.model = ImpactTrackedChatMistralAI(
+            model_name="mistral-small-latest",
+            api_key=SecretStr("test-key"),
+            client=self.client,
+            async_client=self.async_client,
+        )
+        self.tracer = LangChainTracer(client=Mock())
+        self.config: RunnableConfig = {
+            "callbacks": [self.tracer],
+            "metadata": {"existing": "kept"},
+        }
+        self.start_patch = patch.object(LangChainTracer, "_persist_run_single")
+        self.end_patch = patch.object(LangChainTracer, "_update_run_single")
+        self.start_patch.start()
+        self.end = self.end_patch.start()
+
+    async def asyncTearDown(self):
+        await self.async_client.aclose()
+        self.client.close()
+        self.end_patch.stop()
+        self.start_patch.stop()
+
+    def assert_estimate(self):
+        run = self.end.call_args.args[0]
+        self.assertEqual(run.metadata["existing"], "kept")
+        impacts = run.metadata["ecologits"]
+        self.assertGreater(impacts["energy"]["value"], 0)
+        self.assertEqual(impacts["energy"]["unit"], "kWh")
+        self.assertEqual(impacts["gwp"]["unit"], "kgCO2eq")
+
+    def test_invoke_records_impact_on_model_run(self):
+        response = self.model.invoke("hello", config=self.config)
+        self.assertEqual(response.content, "hello")
+        self.assert_estimate()
+
+    async def test_async_invoke_records_impact_on_model_run(self):
+        response = await self.model.ainvoke("hello", config=self.config)
+        self.assertEqual(response.content, "hello")
+        self.assert_estimate()
+
+    def test_stream_records_impact_without_changing_chunks(self):
+        chunks = list(self.model.stream("hello", config=self.config))
+        self.assertEqual("".join(chunk.text for chunk in chunks), "hello")
+        self.assert_estimate()
+
+    @patch(
+        "src.app.shared.infra.llm_impact.text_impacts",
+        wraps=text_impacts,
+    )
+    def test_stream_latency_excludes_consumer_delay_after_final_chunk(self, estimator):
+        for chunk in self.model.stream("hello", config=self.config):
+            if chunk.response_metadata.get("finish_reason") is not None:
+                time.sleep(0.2)
+
+        self.assertLess(estimator.call_args.kwargs["request_latency"], 0.1)
+
+    async def test_async_stream_records_impact_without_changing_chunks(self):
+        chunks = [
+            chunk async for chunk in self.model.astream("hello", config=self.config)
+        ]
+        self.assertEqual("".join(chunk.text for chunk in chunks), "hello")
+        self.assert_estimate()
+
+    @patch(
+        "src.app.shared.infra.llm_impact.text_impacts",
+        wraps=text_impacts,
+    )
+    async def test_async_stream_latency_excludes_consumer_delay_after_final_chunk(
+        self, estimator
+    ):
+        async for chunk in self.model.astream("hello", config=self.config):
+            if chunk.response_metadata.get("finish_reason") is not None:
+                await asyncio.sleep(0.2)
+
+        self.assertLess(estimator.call_args.kwargs["request_latency"], 0.1)
+
+    async def test_event_stream_records_model_run(self):
+        events = [
+            event
+            async for event in self.model.astream_events(
+                "hello", config=self.config, version="v2"
+            )
+        ]
+        self.assertTrue(
+            any(event["event"] == "on_chat_model_stream" for event in events)
+        )
+        runs = [call.args[0] for call in self.end.call_args_list]
+        model_run = next(run for run in runs if run.run_type == "llm")
+        self.assertIn("energy", model_run.metadata["ecologits"])
+
+    async def test_streaming_agent_records_model_run(self):
+        agent = create_agent(model=self.model, tools=[])
+        chunks = [
+            chunk
+            async for chunk in agent.astream(
+                {"messages": [{"role": "user", "content": "hello"}]},
+                config=self.config,
+                stream_mode="messages",
+            )
+        ]
+        self.assertTrue(chunks)
+        runs = [call.args[0] for call in self.end.call_args_list]
+        model_run = next(run for run in runs if run.run_type == "llm")
+        self.assertIn("energy", model_run.metadata["ecologits"])
+
+    @patch("src.app.shared.infra.llm_impact.text_impacts")
+    async def test_disabled_tracing_does_not_estimate(self, estimator):
+        await self.model.ainvoke("hello")
+        estimator.assert_not_called()
+
+    @patch.dict(
+        "os.environ", {"LANGSMITH_TRACING": "true", "LANGSMITH_TRACING_V2": "true"}
+    )
+    @patch("langchain_core.tracers.langchain.get_client", return_value=Mock())
+    async def test_automatically_configured_langsmith_tracer(self, _client):
+        getattr(get_env_var, "cache_clear")()
+        try:
+            response = await self.model.ainvoke("hello")
+            self.assertEqual(response.content, "hello")
+            chunks = [chunk async for chunk in self.model.astream("hello")]
+            self.assertEqual("".join(chunk.text for chunk in chunks), "hello")
+            runs = [call.args[0] for call in self.end.call_args_list]
+            self.assertEqual(len(runs), 2)
+            self.assertTrue(all("energy" in run.metadata["ecologits"] for run in runs))
+        finally:
+            getattr(get_env_var, "cache_clear")()
+
+    async def test_concurrent_streams_keep_estimates_on_their_own_runs(self):
+        async def consume():
+            return [chunk async for chunk in self.model.astream("hello", self.config)]
+
+        await asyncio.gather(consume(), consume())
+        runs = [call.args[0] for call in self.end.call_args_list]
+        self.assertEqual(len(runs), 2)
+        self.assertNotEqual(runs[0].id, runs[1].id)
+        self.assertTrue(all("energy" in run.metadata["ecologits"] for run in runs))
+
+    async def test_structured_output_records_underlying_model_run(self):
+        class Answer(BaseModel):
+            answer: str
+
+        def tool_response(_request):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "123456789",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "Answer",
+                                            "arguments": '{"answer": "hello"}',
+                                        },
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 3,
+                        "total_tokens": 13,
+                    },
+                },
+            )
+
+        await self.async_client.aclose()
+        self.async_client = httpx.AsyncClient(
+            base_url="https://example.invalid",
+            transport=httpx.MockTransport(tool_response),
+        )
+        self.model.async_client = self.async_client
+        self.start_patch.stop()
+        self.end_patch.stop()
+        response = await self.model.with_structured_output(Answer).ainvoke(
+            "hello", config=self.config
+        )
+        self.assertIsInstance(response, Answer)
+        assert isinstance(response, Answer)
+        self.assertEqual(response.answer, "hello")
+        updates = [call.kwargs for call in self.tracer.client.update_run.call_args_list]
+        model_update = next(update for update in updates if update["run_type"] == "llm")
+        metadata = model_update["extra"]["metadata"]
+        self.assertEqual(metadata["existing"], "kept")
+        self.assertIn("energy", metadata["ecologits"])
+        self.assertNotIn("ecologits", model_update["outputs"])
+
+    async def test_unknown_model_records_error_without_failing_call(self):
+        def unknown_model(request):
+            response = _transport(request)
+            body = json.loads(response.content)
+            body["model"] = "not-a-registered-model"
+            return httpx.Response(200, json=body)
+
+        await self.async_client.aclose()
+        self.async_client = httpx.AsyncClient(
+            base_url="https://example.invalid",
+            transport=httpx.MockTransport(unknown_model),
+        )
+        self.model.async_client = self.async_client
+        response = await self.model.ainvoke("hello", config=self.config)
+        self.assertEqual(response.content, "hello")
+        run = self.end.call_args.args[0]
+        self.assertEqual(
+            run.metadata["ecologits"]["errors"][0]["code"], "model-not-registered"
+        )
+
+    async def test_estimate_uses_returned_model_instead_of_requested_alias(self):
+        self.model.model = "not-a-registered-alias"
+        response = await self.model.ainvoke("hello", config=self.config)
+        self.assertEqual(response.content, "hello")
+        self.assert_estimate()
+
+    async def test_missing_usage_is_reported_without_failing_call(self):
+        def no_usage(_request):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": "hello"}}]
+                },
+            )
+
+        await self.async_client.aclose()
+        self.async_client = httpx.AsyncClient(
+            base_url="https://example.invalid", transport=httpx.MockTransport(no_usage)
+        )
+        self.model.async_client = self.async_client
+        response = await self.model.ainvoke("hello", config=self.config)
+        self.assertEqual(response.content, "hello")
+        run = self.end.call_args.args[0]
+        self.assertEqual(run.metadata["ecologits"]["error"], "missing_token_usage")
