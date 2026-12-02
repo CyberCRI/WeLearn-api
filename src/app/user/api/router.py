@@ -1,7 +1,9 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
+from welearn_database.data.enumeration import ConsentPurpose
 
 from src.app.shared.api.errors import retry_later
 from src.app.shared.domain.constants import SESSION_COOKIE_NAME, SESSION_TTL_SECONDS
@@ -19,6 +21,8 @@ from src.app.user.domain.models import (
     BookmarkDeletedResponse,
     BookmarksDeletedResponse,
     BookmarksResponse,
+    ConsentsRequest,
+    ConsentsResponse,
     GuestFeatureQuota,
     GuestQuotaResponse,
     InstitutionData,
@@ -52,6 +56,7 @@ from src.app.user.services.account import (
     verify_account_token,
 )
 from src.app.user.services.auth_events import record_logout
+from src.app.user.services.consents import get_consents, require_consent, save_consents
 from src.app.user.services.guest_quota import (
     GUEST_QUOTA_RESPONSES,
     NEW_GUEST_RATE_LIMITED_RESPONSES,
@@ -134,16 +139,13 @@ def enforce_university_request_rate_limit(request: Request) -> None:
         )
 
 
-async def resolve_bookmark_user(request: Request) -> uuid.UUID:
+async def resolve_request_user(request: Request) -> uuid.UUID:
     """
-    Resolve the bookmarks owner: from the Keycloak token when there is one, so
-    bookmarks follow the account across sessions, else from the session cookie.
-    With guest restrictions on, bookmarks need an account: no cookie fallback.
+    Resolve the caller: from the Keycloak token when there is one, so what they
+    save follows the account across sessions, else from the session cookie.
     """
     session_uuid = extract_session_cookie(request)
     token = extract_bearer_token(request)
-    if not token and guest_restrictions_enabled():
-        raise account_required()
     if not token and not session_uuid:
         raise HTTPException(status_code=401, detail="Session cookie is missing")
     host = extract_origin_from_request(request)
@@ -163,6 +165,16 @@ async def resolve_bookmark_user(request: Request) -> uuid.UUID:
                 referer=None,
             )
     return user_id
+
+
+async def resolve_bookmark_user(request: Request) -> uuid.UUID:
+    """
+    Resolve the bookmarks owner (see resolve_request_user). With guest
+    restrictions on, bookmarks need an account: no cookie fallback.
+    """
+    if not extract_bearer_token(request) and guest_restrictions_enabled():
+        raise account_required()
+    return await resolve_request_user(request)
 
 
 @router.post(
@@ -474,6 +486,15 @@ async def get_guest_quota(request: Request) -> GuestQuotaResponse:
     "/institution-data",
     summary="Add institution data to user",
     response_model=InstitutionDataResponse,
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": (
+                "No yes to the `profile` purpose while consent checks are on "
+                "(code CONSENT_REQUIRED)"
+            ),
+        },
+    },
 )
 async def add_institution_data_to_user(request: Request, data: InstitutionData):
     session_uuid = extract_session_cookie(request)
@@ -486,6 +507,7 @@ async def add_institution_data_to_user(request: Request, data: InstitutionData):
         host=host,
         referer=None,
     )
+    await require_consent(user_id, ConsentPurpose.PROFILE)
     await run_in_threadpool(
         add_institution_data_to_user_sync, user_id, data.institution, data.role
     )
@@ -495,3 +517,45 @@ async def add_institution_data_to_user(request: Request, data: InstitutionData):
         "institution": data.institution,
         "role": data.role,
     }
+
+
+CONSENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **BEARER_TOKEN_RESPONSES,
+    401: {
+        "model": ErrorResponse,
+        "description": "No session cookie or bearer token, or invalid or expired token",
+    },
+}
+
+
+@router.get(
+    "/consents",
+    summary="The user's privacy choices in force",
+    response_model=ConsentsResponse,
+    responses=CONSENTS_RESPONSES,
+)
+async def get_user_consents(request: Request) -> ConsentsResponse:
+    """
+    The latest choice of each purpose, null when the user (guest or account)
+    has never chosen, and whether this origin collects research data now.
+    """
+    user_id = await resolve_request_user(request)
+    return await get_consents(request, user_id)
+
+
+@router.post(
+    "/consents",
+    summary="Record the user's privacy choices",
+    response_model=ConsentsResponse,
+    responses=CONSENTS_RESPONSES,
+)
+async def add_user_consents(
+    request: Request, data: ConsentsRequest
+) -> ConsentsResponse:
+    """
+    Record each choice as a new row, kept as proof; a refusal too. Answers the
+    choices in force afterwards, as GET /consents does.
+    """
+    user_id = await resolve_request_user(request)
+    await save_consents(user_id, data)
+    return await get_consents(request, user_id)

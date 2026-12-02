@@ -1183,6 +1183,177 @@
         "title": "ConnectionIdeasResponse",
         "type": "object"
       },
+      "ConsentChoice": {
+        "properties": {
+          "granted": {
+            "title": "Granted",
+            "type": "boolean"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ConsentPurpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "granted"
+        ],
+        "title": "ConsentChoice",
+        "type": "object"
+      },
+      "ConsentPurpose": {
+        "enum": [
+          "audience",
+          "replay",
+          "third_party_content",
+          "research",
+          "profile"
+        ],
+        "title": "ConsentPurpose",
+        "type": "string"
+      },
+      "ConsentPurposes": {
+        "description": "One field per ConsentPurpose; null when the user has never chosen.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "research": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "third_party_content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsentState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ConsentPurposes",
+        "type": "object"
+      },
+      "ConsentSource": {
+        "enum": [
+          "banner",
+          "preferences",
+          "welcome",
+          "workshop",
+          "content"
+        ],
+        "title": "ConsentSource",
+        "type": "string"
+      },
+      "ConsentState": {
+        "description": "The choice in force for a purpose: the latest one recorded.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "granted": {
+            "title": "Granted",
+            "type": "boolean"
+          },
+          "policy_version": {
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConsentSource"
+          }
+        },
+        "required": [
+          "granted",
+          "policy_version",
+          "source",
+          "created_at"
+        ],
+        "title": "ConsentState",
+        "type": "object"
+      },
+      "ConsentsRequest": {
+        "description": "The user's choices, each recorded as a new row: a refusal too. Only the\npurposes sent are recorded; the others keep their latest choice.",
+        "properties": {
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentChoice"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          },
+          "policy_version": {
+            "maxLength": 32,
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConsentSource"
+          }
+        },
+        "required": [
+          "choices",
+          "policy_version",
+          "source"
+        ],
+        "title": "ConsentsRequest",
+        "type": "object"
+      },
+      "ConsentsResponse": {
+        "properties": {
+          "purposes": {
+            "$ref": "#/components/schemas/ConsentPurposes"
+          },
+          "research_collection_active": {
+            "title": "Research Collection Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "purposes",
+          "research_collection_active"
+        ],
+        "title": "ConsentsResponse",
+        "type": "object"
+      },
       "CorpusRead": {
         "properties": {
           "category": {
@@ -7178,6 +7349,148 @@
         ]
       }
     },
+    "/api/v1/user/consents": {
+      "get": {
+        "description": "The latest choice of each purpose, null when the user (guest or account)\nhas never chosen, and whether this origin collects research data now.",
+        "operationId": "user-get_user_consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session cookie or bearer token, or invalid or expired token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The access of a time-limited account (Google or email/password login) has ended (code ACCESS_EXPIRED)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Keycloak unavailable, or bearer tokens not accepted because Keycloak is not configured (code AUTH_NOT_CONFIGURED)"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "The user's privacy choices in force",
+        "tags": [
+          "user"
+        ]
+      },
+      "post": {
+        "description": "Record each choice as a new row, kept as proof; a refusal too. Answers the\nchoices in force afterwards, as GET /consents does.",
+        "operationId": "user-add_user_consents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session cookie or bearer token, or invalid or expired token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The access of a time-limited account (Google or email/password login) has ended (code ACCESS_EXPIRED)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Keycloak unavailable, or bearer tokens not accepted because Keycloak is not configured (code AUTH_NOT_CONFIGURED)"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Record the user's privacy choices",
+        "tags": [
+          "user"
+        ]
+      }
+    },
     "/api/v1/user/guest_quota": {
       "get": {
         "description": "What the caller has left today of each guest quota, without using any.\nNot limited (an account, or guest restrictions off): `limited` is false.",
@@ -7268,6 +7581,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No yes to the `profile` purpose while consent checks are on (code CONSENT_REQUIRED)"
           },
           "default": {
             "content": {

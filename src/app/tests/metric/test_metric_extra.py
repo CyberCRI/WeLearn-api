@@ -61,8 +61,9 @@ class MetricDataCollectionRoutesTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), "updated")
+        # no session in HEADERS
         self.data_collection.register_document_click.assert_awaited_once_with(
-            doc_id, message_id
+            doc_id, message_id, None
         )
 
     def test_clicked_document_rejects_invalid_ids(self):
