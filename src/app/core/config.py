@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # TIKA
     TIKA_URL_BASE: str
 
+    # whether /search/sdg_classify calls the SDG classifier; off, it answers no SDG
+    # without calling it. Off by default: the Aurora service was shut down (Dec 2026)
+    SDG_CLASSIFIER_ENABLED: bool = False
     # SDG classifier (Aurora, VU Amsterdam) for the search page's query. The API calls
     # it so the classifier gets the text but not the user's IP address or browser
     SDG_CLASSIFIER_URL: str = (

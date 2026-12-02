@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from src.app.core.config import settings
 from src.app.search.domain.models import MAX_USER_QUERY_CHARS
 from src.app.search.infra import sdg_classifier
+from src.app.shared.utils.dependencies import get_settings
 from src.main import app
 
 URL = f"{settings.API_V1_STR}/search/sdg_classify"
@@ -27,6 +28,12 @@ class SDGClassifyTests(TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.requests: list[httpx.Request] = []
+        self.enable_classifier(True)
+
+    def enable_classifier(self, enabled: bool):
+        patcher = patch.object(get_settings(), "SDG_CLASSIFIER_ENABLED", enabled)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def classifier(self, handler):
         """The classifier answers with `handler`; the requests it got are kept."""
@@ -174,6 +181,24 @@ class SDGClassifyTests(TestCase):
         response = self.post({"query": "a" * MAX_USER_QUERY_CHARS})
 
         self.assertEqual(response.status_code, 200)
+
+    def test_classifier_off(self):
+        self.answer([prediction("13", 0.9)])
+        self.enable_classifier(False)
+
+        response = self.post({"query": "forests"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"sdgs": []})
+        # nothing is sent to the classifier
+        self.assertEqual(self.requests, [])
+
+    def test_classifier_off_still_checks_the_query(self):
+        self.enable_classifier(False)
+
+        response = self.post({"query": "a" * (MAX_USER_QUERY_CHARS + 1)})
+
+        self.assertEqual(response.status_code, 422)
 
     def test_empty_or_missing_query(self):
         self.answer([])

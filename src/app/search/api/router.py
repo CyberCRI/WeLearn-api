@@ -311,7 +311,8 @@ async def get_documents_payload_by_ids(
     description=(
         "The SDGs a text is about, from the Aurora SDG classifier (VU Amsterdam), "
         "called by the API so the classifier does not get the user's IP address or "
-        "browser. 503 SDG_CLASSIFIER_UNAVAILABLE when the classifier fails or is slow."
+        "browser. 503 SDG_CLASSIFIER_UNAVAILABLE when the classifier fails or is slow. "
+        "An empty list, without calling the classifier, when SDG_CLASSIFIER_ENABLED is off."
     ),
     response_model=SDGClassification,
 )
