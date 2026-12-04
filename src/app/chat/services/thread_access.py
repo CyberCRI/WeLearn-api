@@ -139,6 +139,21 @@ async def _agent_memory(
         yield AsyncPostgresSaver(conn)
 
 
+@asynccontextmanager
+async def accessible_thread_memory(
+    *,
+    db_uri: str,
+    async_dict_row_factory: AsyncRowFactory[DictRow],
+    thread_id: UUID,
+    user_id: Optional[UUID],
+) -> AsyncIterator[AsyncPostgresSaver]:
+    """A checkpointer for a thread the caller may use (ThreadNotFoundError otherwise), on
+    its own connection."""
+    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
+        await ensure_thread_access(memory, thread_id, user_id)
+        yield memory
+
+
 async def check_thread_access(
     *,
     db_uri: str,

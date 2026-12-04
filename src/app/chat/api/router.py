@@ -15,6 +15,7 @@ from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
 from src.app.chat.services.helpers import latest_tool_docs, linkify_missing_citations
 from src.app.chat.services.thread_access import (
+    accessible_thread_memory,
     check_thread_access,
     delete_owned_thread,
     ensure_thread_access,
@@ -111,23 +112,16 @@ async def get_chat_history(
     thread_id: UUID,
     chatfactory=Depends(get_chat_service),
 ) -> list[Dict[str, str | list[Dict[str, str]] | None]]:
-    if thread_id:
-        user_id = await resolve_caller_user_id(request)
-        async with await psycopg.AsyncConnection[DictRow].connect(
-            DB_URI,
-            autocommit=True,
-            prepare_threshold=0,
-            row_factory=ASYNC_DICT_ROW_FACTORY,
-        ) as conn:
-            await conn.execute("SET SEARCH_PATH to agent_related")
-            await conn.commit()
+    user_id = await resolve_caller_user_id(request)
+    async with accessible_thread_memory(
+        db_uri=DB_URI,
+        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
+        thread_id=thread_id,
+        user_id=user_id,
+    ) as memory:
 
-            memory = AsyncPostgresSaver(conn)
-            await ensure_thread_access(memory, thread_id, user_id)
-            res = await chatfactory.agent_get_history(
-                thread_id=thread_id, memory=memory
-            )
-            return res
+        res = await chatfactory.agent_get_history(thread_id=thread_id, memory=memory)
+        return res
 
 
 @router.get(
@@ -197,6 +191,32 @@ async def delete_chat_thread(
         user_id=user_id,
     )
     return models.ChatThreadDeletedResponse(thread_id=thread_id)
+
+
+@router.get(
+    "/chat/threads/{thread_id}/docs",
+    summary="Chat Thread Documents",
+    description="Gets the list of last documents tied to the chat thread, empty when it had none. 404 when the thread belongs to another user.",
+    response_model=models.ChatThreadDocsResponse,
+    responses=THREAD_NOT_FOUND_RESPONSE,
+)
+async def get_chat_thread_docs(
+    request: Request,
+    thread_id: UUID,
+    chatfactory=Depends(get_chat_service),
+) -> models.ChatThreadDocsResponse:
+    user_id = await resolve_caller_user_id(request)
+    async with accessible_thread_memory(
+        db_uri=DB_URI,
+        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
+        thread_id=thread_id,
+        user_id=user_id,
+    ) as memory:
+        res = await chatfactory.agent_get_latest_docs(
+            thread_id=thread_id, memory=memory
+        )
+
+        return models.ChatThreadDocsResponse(thread_id=thread_id, docs=res or [])
 
 
 @router.post(
