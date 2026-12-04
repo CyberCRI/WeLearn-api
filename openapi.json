@@ -695,6 +695,33 @@
         "title": "ChatThreadDeletedResponse",
         "type": "object"
       },
+      "ChatThreadDocsResponse": {
+        "properties": {
+          "docs": {
+            "description": "Documents of the chat's last search, empty when it had none.",
+            "items": {
+              "$ref": "#/components/schemas/EnhancedDocumentSlice"
+            },
+            "title": "Docs",
+            "type": "array"
+          },
+          "thread_id": {
+            "description": "Id of the thread the documents come from.",
+            "examples": [
+              "6fca8d02-0bc2-48a5-9c95-4942ca57e651"
+            ],
+            "format": "uuid",
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "docs"
+        ],
+        "title": "ChatThreadDocsResponse",
+        "type": "object"
+      },
       "ChatThreadRead": {
         "properties": {
           "created_at": {
@@ -4753,6 +4780,65 @@
           }
         ],
         "summary": "Delete Chat Thread",
+        "tags": [
+          "qna"
+        ]
+      }
+    },
+    "/api/v1/qna/chat/threads/{thread_id}/docs": {
+      "get": {
+        "description": "Gets the list of last documents tied to the chat thread, empty when it had none. 404 when the thread belongs to another user.",
+        "operationId": "qna-get_chat_thread_docs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatThreadDocsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Thread not found or owned by another user (code THREAD_NOT_FOUND)"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Chat Thread Documents",
         "tags": [
           "qna"
         ]

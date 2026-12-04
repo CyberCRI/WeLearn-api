@@ -38,6 +38,25 @@ SESSION_USERS = {SESSION_A: USER_A, SESSION_B: USER_B}
 HEADERS_A = {**HEADERS, "X-Session-Id": str(SESSION_A)}
 HEADERS_B = {**HEADERS, "X-Session-Id": str(SESSION_B)}
 
+DOC = {
+    "score": 0.9,
+    "id": str(uuid.uuid4()),
+    "payload": {
+        "document_corpus": "wikipedia",
+        "document_sub_corpus": None,
+        "document_desc": "About water",
+        "document_details": {},
+        "document_id": str(uuid.uuid4()),
+        "document_lang": "en",
+        "document_sdg": [6],
+        "document_title": "Clean water",
+        "document_url": "https://example.org/water",
+        "document_external_id": None,
+        "slice_content": "Access to clean water...",
+        "slice_sdg": 6,
+    },
+}
+
 
 def _user_of_session(session_id):
     if session_id not in SESSION_USERS:
@@ -84,6 +103,7 @@ class ChatRouterTests(unittest.TestCase):
             }
         )
         self.chat.agent_get_history = mock.AsyncMock()
+        self.chat.agent_get_latest_docs = mock.AsyncMock(return_value=None)
         self.sp = mock.MagicMock()
         self.data_collection = mock.MagicMock()
         self.message_id = uuid.uuid4()
@@ -165,9 +185,8 @@ class ChatRouterTests(unittest.TestCase):
         self.assertEqual(self.connect.await_args.args[0], chat_router.DB_URI)
         self.assertTrue(self.connect.await_args.kwargs["autocommit"])
         self.conn.execute.assert_awaited_once_with("SET SEARCH_PATH to agent_related")
-        self.saver_cls.assert_called_once_with(self.conn)
         self.chat.agent_get_history.assert_awaited_once_with(
-            thread_id=thread_id, memory=self.saver_cls.return_value
+            thread_id=thread_id, memory=self.saver
         )
 
     def test_history_requires_valid_thread_id(self):
@@ -442,6 +461,53 @@ class ChatRouterTests(unittest.TestCase):
         )
 
         self._assert_thread_not_found(response)
+
+    # --- /chat/threads/{thread_id}/docs -----------------------------------
+
+    def _get_thread_docs(self, thread_id, headers):
+        return self.client.get(
+            f"{QNA_URL}/chat/threads/{thread_id}/docs", headers=headers
+        )
+
+    def test_thread_docs_returns_the_latest_search_results(self):
+        thread_id = uuid.uuid4()
+        self._thread_owned_by(USER_A)
+        self.chat.agent_get_latest_docs.return_value = [DOC]
+
+        response = self._get_thread_docs(thread_id, HEADERS_A)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"thread_id": str(thread_id), "docs": [DOC]})
+        self.chat.agent_get_latest_docs.assert_awaited_once_with(
+            thread_id=thread_id, memory=self.saver
+        )
+
+    def test_thread_docs_of_a_chat_without_search_is_empty(self):
+        thread_id = uuid.uuid4()
+        self._thread_owned_by(USER_A)
+        self.chat.agent_get_latest_docs.return_value = None
+
+        response = self._get_thread_docs(thread_id, HEADERS_A)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"thread_id": str(thread_id), "docs": []})
+
+    def test_thread_docs_of_another_users_thread_returns_404(self):
+        self._thread_owned_by(USER_A)
+
+        response = self._get_thread_docs(uuid.uuid4(), HEADERS_B)
+
+        self._assert_thread_not_found(response)
+        self.chat.agent_get_latest_docs.assert_not_awaited()
+
+    def test_thread_docs_with_unreachable_database_returns_503(self):
+        self.connect.side_effect = psycopg.OperationalError(
+            f"connection failed: password={DB_SECRET}"
+        )
+
+        self._assert_db_failure_hides_dsn(
+            "GET", f"{QNA_URL}/chat/threads/{uuid.uuid4()}/docs", 503
+        )
 
     def test_agent_on_another_users_thread_returns_404(self):
         self._thread_owned_by(USER_A)

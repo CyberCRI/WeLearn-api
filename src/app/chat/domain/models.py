@@ -108,3 +108,13 @@ class ChatThreadsResponse(BaseModel):
     threads: list[ChatThreadRead] = Field(
         description="The caller's chats, most recently used first."
     )
+
+
+class ChatThreadDocsResponse(BaseModel):
+    thread_id: uuid.UUID = Field(
+        description="Id of the thread the documents come from.",
+        examples=["6fca8d02-0bc2-48a5-9c95-4942ca57e651"],
+    )
+    docs: list[EnhancedDocumentSlice] = Field(
+        description="Documents of the chat's last search, empty when it had none."
+    )
