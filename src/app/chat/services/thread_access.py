@@ -27,6 +27,7 @@ from psycopg.rows import AsyncRowFactory, DictRow
 from src.app.chat.infra.queries import (
     chat_title,
     delete_chat_thread_sync,
+    delete_chat_threads_sync,
     latest_chat_thread_sync,
     touch_chat_thread_sync,
 )
@@ -273,3 +274,43 @@ async def delete_owned_thread(
         await memory.adelete_thread(str(thread_id))
     await run_in_threadpool(delete_chat_thread_sync, user_id, thread_id)
     logger.info("Thread deleted. thread_id=%s user_id=%s", thread_id, user_id)
+
+
+async def delete_all_owned_threads(
+    *,
+    db_uri: str,
+    async_dict_row_factory: AsyncRowFactory[DictRow],
+    user_id: Optional[UUID],
+) -> int:
+    """
+    Delete every thread the user owns: the checkpoints, blobs and writes of
+    each, then the user's list of chats. The threads from before that list
+    have no row but are deleted too, so the restore at the next sign-in can't
+    bring one back. The chat messages recorded in user_related.chat_message
+    are research data and are kept.
+
+    Returns the number of chats taken off the list. 0 for a caller without a
+    user, who owns nothing.
+    """
+    if user_id is None:
+        return 0
+
+    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
+        thread_ids = {
+            checkpoint.config["configurable"]["thread_id"]
+            async for checkpoint in memory.alist(
+                None, filter={OWNER_METADATA_KEY: str(user_id)}
+            )
+        }
+        for thread_id in thread_ids:
+            await memory.adelete_thread(thread_id)
+
+    deleted = await run_in_threadpool(delete_chat_threads_sync, user_id)
+    logger.info(
+        "All threads deleted. user_id=%s threads=%s listed=%s",
+        user_id,
+        len(thread_ids),
+        deleted,
+    )
+
+    return deleted

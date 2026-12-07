@@ -265,6 +265,24 @@ class ChatThreadsRouteTests(unittest.TestCase):
         self.saver.aget_tuple.assert_not_awaited()
         self.delete_row.assert_not_called()
 
+    # --- DELETE /chat/threads -----------------------------------------------
+
+    def test_delete_all_the_callers_chats(self):
+        delete_all = mock.AsyncMock(return_value=3)
+        with mock.patch("src.app.chat.api.router.delete_all_owned_threads", delete_all):
+            response = self.client.delete(THREADS_URL, headers=HEADERS_A)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"deleted": 3})
+        self.assertEqual(delete_all.await_args.kwargs["user_id"], USER_A)
+
+    def test_delete_all_without_session_deletes_nothing(self):
+        response = self.client.delete(THREADS_URL, headers=HEADERS)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"deleted": 0})
+        self.connect.assert_not_awaited()
+
     def test_delete_latest_is_not_a_thread_id(self):
         response = self.client.delete(LATEST_URL, headers=HEADERS_A)
 
@@ -338,6 +356,65 @@ class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
         self.saver.alist = _alist()
 
         self.assertIsNone(await self._find())
+
+
+class DeleteAllOwnedThreadsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.connect, self.conn = _fake_connect()
+        self.saver = mock.MagicMock()
+        self.saver.adelete_thread = mock.AsyncMock()
+        self.saver.alist = _alist()
+        self.delete_rows = mock.MagicMock(return_value=0)
+        for target, kwargs in (
+            (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
+            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.delete_chat_threads_sync", {"new": self.delete_rows}),
+        ):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def _delete_all(self, user_id=USER_A):
+        return await thread_access.delete_all_owned_threads(
+            db_uri="dbname=test",
+            async_dict_row_factory=mock.MagicMock(),
+            user_id=user_id,
+        )
+
+    async def test_deletes_every_owned_thread_then_the_list(self):
+        listed, unlisted = uuid.uuid4(), uuid.uuid4()
+        owner = {thread_access.OWNER_METADATA_KEY: str(USER_A)}
+        # a thread has a checkpoint per step; a thread from before the list has no row
+        self.saver.alist = _alist(
+            _checkpoint(owner, listed),
+            _checkpoint(owner, listed),
+            _checkpoint(owner, unlisted),
+        )
+        self.delete_rows.return_value = 1
+        calls = mock.MagicMock()
+        calls.attach_mock(self.saver.adelete_thread, "adelete_thread")
+        calls.attach_mock(self.delete_rows, "delete_rows")
+
+        deleted = await self._delete_all()
+
+        # the number of chats taken off the list, the one the user sees
+        self.assertEqual(deleted, 1)
+        # every checkpoint owned by the user, not only the latest
+        self.saver.alist.assert_called_once_with(
+            None, filter={thread_access.OWNER_METADATA_KEY: str(USER_A)}
+        )
+        self.assertCountEqual(
+            self.saver.adelete_thread.await_args_list,
+            [mock.call(str(listed)), mock.call(str(unlisted))],
+        )
+        # the rows go last: a failure on the way leaves the chats listed, to try again
+        self.assertEqual(calls.mock_calls[-1], mock.call.delete_rows(USER_A))
+
+    async def test_does_nothing_without_a_user(self):
+        self.assertEqual(await self._delete_all(user_id=None), 0)
+
+        self.connect.assert_not_awaited()
+        self.delete_rows.assert_not_called()
 
 
 if __name__ == "__main__":

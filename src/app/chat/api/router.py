@@ -17,6 +17,7 @@ from src.app.chat.services.helpers import latest_tool_docs, linkify_missing_cita
 from src.app.chat.services.thread_access import (
     accessible_thread_memory,
     check_thread_access,
+    delete_all_owned_threads,
     delete_owned_thread,
     ensure_thread_access,
     find_latest_thread,
@@ -191,6 +192,20 @@ async def delete_chat_thread(
         user_id=user_id,
     )
     return models.ChatThreadDeletedResponse(thread_id=thread_id)
+
+
+@router.delete(
+    "/chat/threads",
+    summary="Delete All Chat Threads",
+    description="Delete every chat the caller owns: their LangGraph checkpoints, blobs and writes, chats from before the list included, then the list of chats. deleted counts the chats taken off the list. 0 without a session.",
+    response_model=models.ChatThreadsDeletedResponse,
+)
+async def delete_chat_threads(request: Request) -> models.ChatThreadsDeletedResponse:
+    user_id = await resolve_caller_user_id(request)
+    deleted = await delete_all_owned_threads(
+        db_uri=DB_URI, async_dict_row_factory=ASYNC_DICT_ROW_FACTORY, user_id=user_id
+    )
+    return models.ChatThreadsDeletedResponse(deleted=deleted)
 
 
 @router.get(

@@ -90,6 +90,12 @@ class ChatThreadDeletedResponse(BaseModel):
     )
 
 
+class ChatThreadsDeletedResponse(BaseModel):
+    deleted: int = Field(
+        description="Number of chats taken off the caller's list.", examples=[3]
+    )
+
+
 class ChatThreadRead(BaseModel):
     thread_id: uuid.UUID = Field(
         description="Id of the thread, to reopen it with /chat/history or delete it.",
