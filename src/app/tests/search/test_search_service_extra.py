@@ -138,7 +138,10 @@ class GetModelTests(ModelCacheMixin, TestCase):
         result = self.service._get_model("my-model")
 
         expected_path = "../models/embedding/my-model/"
-        auto_model.from_pretrained.assert_called_once_with(expected_path)
+        # float32 whatever the model's config says: numpy cannot read bfloat16
+        auto_model.from_pretrained.assert_called_once_with(
+            expected_path, dtype=torch.float32
+        )
         auto_tokenizer.from_pretrained.assert_called_once_with(expected_path)
         model.eval.assert_called_once()
         self.assertEqual(
@@ -204,7 +207,7 @@ class GetModelTests(ModelCacheMixin, TestCase):
         loading = threading.Event()
         release = threading.Event()
 
-        def slow_load(_path):
+        def slow_load(_path, **_kwargs):
             loading.set()
             release.wait(timeout=5)
             return mock.MagicMock()

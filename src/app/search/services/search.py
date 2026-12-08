@@ -194,7 +194,9 @@ class SearchService:
             raise ModelNotFoundError(f"Embedding model '{curr_model}' is not available")
         try:
             time_start = time.time()
-            model = AutoModel.from_pretrained(model_path)
+            # transformers 5 loads the dtype of the model's config (bfloat16 for
+            # granite), which .numpy() cannot convert: keep float32, as in 4.x
+            model = AutoModel.from_pretrained(model_path, dtype=torch.float32)
             tokenizer = AutoTokenizer.from_pretrained(model_path)
             model.eval()
             loaded = {
