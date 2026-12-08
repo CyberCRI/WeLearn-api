@@ -769,6 +769,23 @@
         "title": "ChatThreadRead",
         "type": "object"
       },
+      "ChatThreadsDeletedResponse": {
+        "properties": {
+          "deleted": {
+            "description": "Number of chats taken off the caller's list.",
+            "examples": [
+              3
+            ],
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "ChatThreadsDeletedResponse",
+        "type": "object"
+      },
       "ChatThreadsResponse": {
         "properties": {
           "threads": {
@@ -4628,6 +4645,41 @@
       }
     },
     "/api/v1/qna/chat/threads": {
+      "delete": {
+        "description": "Delete every chat the caller owns: their LangGraph checkpoints, blobs and writes, chats from before the list included, then the list of chats. deleted counts the chats taken off the list. 0 without a session.",
+        "operationId": "qna-delete_chat_threads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatThreadsDeletedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Delete All Chat Threads",
+        "tags": [
+          "qna"
+        ]
+      },
       "get": {
         "description": "The caller's chats, most recently used first. Empty without a session. A chat from before this list appears in it at its next message.",
         "operationId": "qna-get_chat_threads",

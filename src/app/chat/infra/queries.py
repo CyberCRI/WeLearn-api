@@ -87,3 +87,17 @@ def delete_chat_thread_sync(user_id: uuid.UUID, thread_id: uuid.UUID) -> bool:
         )
         s.commit()
         return result.rowcount > 0
+
+
+def delete_chat_threads_sync(user_id: uuid.UUID) -> int:
+    """Delete all user's chat row; returns the number of deleted rows"""
+    with session_maker() as s:
+        result = s.execute(
+            delete(Thread).where(
+                (Thread.inferred_user_id == user_id)
+                & Thread.feature_id.in_(_CHAT_FEATURE_ID)
+            )
+        )
+        s.commit()
+
+        return result.rowcount

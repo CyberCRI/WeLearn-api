@@ -128,6 +128,35 @@ class ChatThreadQueriesTests(unittest.TestCase):
         self.assertIsNone(self._thread(thread_id))
         self.assertFalse(queries.delete_chat_thread_sync(self.user_a, thread_id))
 
+    def test_delete_all_the_users_chats_and_nothing_else(self):
+        own_chats = [uuid.uuid4(), uuid.uuid4()]
+        for thread_id in own_chats:
+            queries.touch_chat_thread_sync(thread_id, self.user_a, "q")
+        other_users_chat = uuid.uuid4()
+        queries.touch_chat_thread_sync(other_users_chat, self.user_b, "q")
+        # a thread of the same user under another feature
+        other_feature_thread = uuid.uuid4()
+        with self.s_maker() as s:
+            microlearning = (
+                s.query(Feature.id).filter(Feature.title == "microlearning").scalar()
+            )
+            s.add(
+                Thread(
+                    id=other_feature_thread,
+                    inferred_user_id=self.user_a,
+                    feature_id=microlearning,
+                )
+            )
+            s.commit()
+
+        self.assertEqual(queries.delete_chat_threads_sync(self.user_a), 2)
+
+        for thread_id in own_chats:
+            self.assertIsNone(self._thread(thread_id))
+        self.assertIsNotNone(self._thread(other_users_chat))
+        self.assertIsNotNone(self._thread(other_feature_thread))
+        self.assertEqual(queries.delete_chat_threads_sync(self.user_a), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
