@@ -1,7 +1,6 @@
 import uuid
 from dataclasses import dataclass
-from enum import Enum
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal
 
 from pydantic import BaseModel, Field
 
@@ -141,11 +140,6 @@ class DraftSyllabus(BaseModel):
     schedule: list[DraftSession]
 
 
-class MessageWithAnalysis(BaseModel):
-    content: Dict
-    source: str = "default"
-
-
 class MessageWithResources(BaseModel):
     lang: str = "en"
     content: list[ExtractorOutput] | str
@@ -158,30 +152,3 @@ class MessageWithResources(BaseModel):
     summary: list[str]
     resources: List[Dict]
     source: str = "default"
-
-
-class MessageWithFeedback(BaseModel):
-    content: str
-    feedback: str
-    source: str = "default"
-
-
-@dataclass
-class TaskResponse:
-    task_id: str
-    result: str
-
-
-class CourseLevel(str, Enum):
-    L1 = "L1"
-    L2 = "L2"
-    L3 = "L3"
-    M1 = "M1"
-    M2 = "M2"
-
-
-class ValidationIssue(BaseModel):
-    """Single validation issue with fix applied"""
-
-    description: str
-    fix_applied: Optional[str] = None  # What was done to fix it
