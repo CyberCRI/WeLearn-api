@@ -4,8 +4,8 @@
 # black, isort, flake8 and import-linter are local hooks run through Poetry, so their
 # versions come from poetry.lock (the same ones CI uses), not from this file.
 
-# generated code, sops-encrypted files that must never be rewritten, and CSV data
-exclude: ^(src/app/baml_client/|k8s/.*/secrets\..*\.yaml$)|\.csv$
+# sops-encrypted files that must never be rewritten, and CSV data
+exclude: ^k8s/.*/secrets\..*\.yaml$|\.csv$
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
