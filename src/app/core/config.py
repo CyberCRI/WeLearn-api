@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     MISTRAL_LLM_MODEL_NAME: str
 
     LLM_TEMPERATURE: float
+    # chat agent: the longest the Mistral client waits for a response (or the next
+    # streamed bytes), per attempt, before it retries or fails
+    CHAT_LLM_TIMEOUT_SECONDS: int = 120
     # old tutor: one structured LLM call instead of the 3-agent chain (False = revert)
     TUTOR_SINGLE_PASS: bool = True
     # syllabus v2 (/tutor/course/*): the longest one LLM call may take, retries of the
