@@ -17,7 +17,16 @@ Functions:
 
 import uuid
 from abc import ABC
-from typing import Any, AsyncIterable, List, Optional, TypedDict, cast
+from typing import (
+    Any,
+    AsyncIterable,
+    Callable,
+    List,
+    Optional,
+    Sequence,
+    TypedDict,
+    cast,
+)
 
 from fastapi import BackgroundTasks
 from langchain.agents import create_agent  # type: ignore
@@ -27,13 +36,19 @@ from langchain.agents.middleware import (  # type: ignore
 )
 from langchain.agents.middleware.types import AgentMiddleware  # type: ignore
 from langchain.messages import HumanMessage  # type: ignore
-from langchain_core.messages import BaseMessage, RemoveMessage  # type: ignore
+from langchain_core.messages import (  # type: ignore
+    AIMessage,
+    BaseMessage,
+    RemoveMessage,
+    SystemMessage,
+)
 from langchain_core.messages.utils import count_tokens_approximately  # type: ignore
 from langchain_core.runnables import RunnableConfig  # type: ignore
 from langchain_mistralai import ChatMistralAI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # type: ignore
 from langgraph.graph.message import REMOVE_ALL_MESSAGES  # type: ignore
 
+import src.app.chat.services.mistral_stream_fix  # noqa: F401  DeepSeek streamed tool calls (see module)
 from src.app.chat.services import prompts
 from src.app.chat.services.agent import get_resources_about_sustainability
 from src.app.chat.services.helpers import latest_tool_docs
@@ -75,6 +90,12 @@ class _ReinforceHardConstraints(AgentMiddleware):
     """Re-states the full system prompt (condensed) on the latest turn, every
     model call — long conversations dilute the system prompt's influence;
     recency counters that by keeping the rules close to generation time.
+
+    The reminder is sent as a separate system message just before the latest
+    user message, not appended to the user's own text: appended to the user
+    turn, some models (DeepSeek V4.1 Flash) answer the reminder itself
+    ("Understood — I'll follow those instructions") instead of the user. It is
+    still applied per model call only, never written to the checkpoint.
     """
 
     def wrap_model_call(self, request, handler):  # noqa: ANN001
@@ -89,12 +110,8 @@ class _ReinforceHardConstraints(AgentMiddleware):
     def _with_reminder(messages):  # noqa: ANN001
         messages = list(messages)
         if messages and isinstance(messages[-1], HumanMessage):
-            messages[-1] = messages[-1].model_copy(
-                update={
-                    "content": messages[-1].content
-                    + "\n\n"
-                    + prompts.AGENT_REMINDER_PROMPT
-                }
+            messages.insert(
+                len(messages) - 1, SystemMessage(content=prompts.AGENT_REMINDER_PROMPT)
             )
         return messages
 
@@ -210,6 +227,11 @@ class AbstractChat(ABC):
                 "status": "streaming",
                 "step": "generating_answer",
                 "content": content,
+                # internal (not sent to the client): which message and graph
+                # node the text belongs to, so FIX01 can store the validated
+                # text on exactly the messages the model wrote this turn
+                "message_id": getattr(message, "id", None),
+                "node": node_name,
             }
 
     def _extract_text_from_message_content(self, content: Any) -> str:
@@ -364,10 +386,105 @@ class AbstractChat(ABC):
         messages = state.values.get("messages", [])
 
         return [
-            {"role": "user" if m.type == "human" else "assistant", "content": m.content}
+            {
+                "role": "user" if m.type == "human" else "assistant",
+                # Mistral can return content as a list of blocks; the history
+                # response model expects plain text (otherwise HTTP 422).
+                "content": self._extract_text_from_message_content(m.content),
+            }
             for m in messages
             if m.type in ("human", "ai")
         ]
+
+    async def agent_store_validated_answer(
+        self,
+        thread_id: uuid.UUID,
+        memory: AsyncPostgresSaver,
+        message_ids: Sequence[str],
+        validate: Callable[[str], str],
+    ) -> bool:
+        """
+        FIX01: store the validated text of this turn's model messages in the
+        thread's checkpoint, so that reloading the conversation and later turns
+        of the agent see what the user was shown, not the raw answer.
+
+        - `message_ids` are the ids of the messages the model streamed this turn
+          (graph node `model`), in order; the last one is the final answer.
+        - Identity: nothing is written unless the thread's last message is that
+          final answer (an AI message with that id and no tool call). If another
+          turn was added meanwhile, the answer is no longer last and is left alone.
+        - Each of these stored messages is validated from its own stored text
+          with `validate` (deterministic and idempotent), so text streamed
+          outside them (a summary, another message) never has to match.
+        - Changed messages keep their id, so `add_messages` replaces them in
+          place; the update is written as the `model` node, which ends the run
+          like the original answer did. The thread owner is copied into the new
+          checkpoint's metadata, where `thread_access` reads it.
+        - Concurrency: the write is applied to the latest checkpoint. If that is
+          not the checkpoint that was checked, another write happened in between;
+          this is logged as an error (the write cannot be made atomic here).
+
+        Returns True when a corrected text was written.
+        """
+        if not message_ids:
+            return False
+        agent = await self._create_agent(memory=memory)
+        # the graph is cached on the instance with the checkpointer of its
+        # first call, which may be closed by now: write through `memory`
+        agent = agent.copy(update={"checkpointer": memory})
+        config = RunnableConfig(configurable={"thread_id": thread_id})
+
+        state = await agent.aget_state(config)
+        messages = state.values.get("messages", [])
+        last = messages[-1] if messages else None
+        if (
+            not isinstance(last, AIMessage)
+            or last.tool_calls
+            or not last.id
+            or last.id != message_ids[-1]
+        ):
+            logger.warning(
+                "Validated answer not persisted: the thread's last message is not "
+                "this turn's answer. thread_id=%s",
+                thread_id,
+            )
+            return False
+
+        wanted = set(message_ids)
+        updates = []
+        for message in messages:
+            if not isinstance(message, AIMessage) or message.id not in wanted:
+                continue
+            text = self._extract_text_from_message_content(message.content)
+            validated = validate(text)
+            if validated != text:
+                updates.append(message.model_copy(update={"content": validated}))
+        if not updates:
+            return False
+
+        owner = (state.metadata or {}).get(OWNER_METADATA_KEY)
+        update_config = RunnableConfig(
+            configurable={"thread_id": thread_id},
+            metadata={OWNER_METADATA_KEY: owner} if owner else {},
+        )
+        written = await agent.aupdate_state(
+            update_config, {"messages": updates}, as_node="model"
+        )
+
+        checked_id = (state.config or {}).get("configurable", {}).get("checkpoint_id")
+        stored = await memory.aget_tuple(written)
+        parent_id = (
+            (stored.parent_config or {}).get("configurable", {}).get("checkpoint_id")
+            if stored
+            else None
+        )
+        if checked_id and parent_id != checked_id:
+            logger.error(
+                "Validated answer written over a checkpoint that changed after it "
+                "was checked (concurrent write on the thread). thread_id=%s",
+                thread_id,
+            )
+        return True
 
     async def agent_get_latest_docs(
         self,

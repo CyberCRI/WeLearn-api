@@ -4,7 +4,7 @@ from fastapi import BackgroundTasks
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from src.app.chat.services.helpers import stringify_docs_content
+from src.app.chat.services.helpers import MAX_DOCS_FOR_MODEL, stringify_docs_content
 from src.app.search.domain.models import EnhancedSearchQuery
 from src.app.search.services.search import SearchService, resolve_corpora
 from src.app.shared.domain.documents import EnhancedDocumentSlice
@@ -65,7 +65,8 @@ async def _get_resources_about_sustainability(
         logger.warning("No documents found for the query.")
         return NO_DOCUMENTS_FOUND, []
     else:
-        content = stringify_docs_content(docs[:7])  # Limit to first 7 documents
+        # only these documents can be cited; validate_citations relies on it
+        content = stringify_docs_content(docs[:MAX_DOCS_FOR_MODEL])
         return content, docs
 
 

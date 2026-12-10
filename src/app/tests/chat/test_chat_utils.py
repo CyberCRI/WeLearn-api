@@ -1,6 +1,8 @@
+import asyncio
 import json
 import unittest
 import uuid
+from contextlib import asynccontextmanager
 from unittest import mock
 
 import psycopg
@@ -151,9 +153,15 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             return_value=(None, uuid.uuid4())
         )
 
-        with mock.patch.object(
-            chat_utils, "_stream_agent_with_memory", side_effect=fake_stream
+        with (
+            mock.patch.object(
+                chat_utils, "_stream_agent_with_memory", side_effect=fake_stream
+            ),
+            mock.patch.object(
+                chat_utils, "_persist_validated_answer", new_callable=mock.AsyncMock
+            ) as persist,
         ):
+            self.persist = persist
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
@@ -181,9 +189,15 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             return_value=(None, uuid.uuid4())
         )
 
-        with mock.patch.object(
-            chat_utils, "_stream_agent_with_memory", side_effect=fake_stream
+        with (
+            mock.patch.object(
+                chat_utils, "_stream_agent_with_memory", side_effect=fake_stream
+            ),
+            mock.patch.object(
+                chat_utils, "_persist_validated_answer", new_callable=mock.AsyncMock
+            ) as persist,
         ):
+            self.persist = persist
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
@@ -244,6 +258,66 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
         payload, _ = await self._final_event(fake_stream)
 
         self.assertEqual(payload["content"], "See [[Doc 1]](https://example.org/doc1).")
+        self.assertNotIn("final_content", payload)
+
+    async def test_final_event_removes_invented_link_and_stores_validated_text(self):
+        docs = [{"document_url": "https://example.org/doc1"}]
+
+        async def fake_stream(**kwargs):
+            yield {"status": "processing", "docs": docs}
+            yield {
+                "status": "streaming",
+                "content": "Valid [[Doc 1]](https://example.org/doc1). ",
+            }
+            yield {
+                "status": "streaming",
+                "content": "Invented [[Doc 1]](https://fake.example/x).",
+            }
+            yield {"status": "stop", "content": ""}
+
+        payload, data_collection = await self._final_event(fake_stream)
+
+        final = payload["final_content"]
+        self.assertIn("[[Doc 1]](https://example.org/doc1)", final)
+        self.assertNotIn("fake.example", final)
+        self.assertIn("_Note", final)
+        _, kwargs = data_collection.register_chat_data.call_args
+        self.assertEqual(kwargs["answer_content"], final)
+        # the turn's validated text is stored, with this turn's documents
+        _, persisted = self.persist.await_args
+        self.assertTrue(persisted["changed"])
+        self.assertEqual(persisted["docs"], docs)
+
+    async def test_final_event_strips_citations_on_turn_without_documents(self):
+        async def fake_stream(**kwargs):
+            yield {
+                "status": "streaming",
+                "content": "CCS works [[Doc 1]](https://iea.example/r).",
+            }
+            yield {"status": "stop", "content": ""}
+
+        payload, _ = await self._final_event(fake_stream)
+
+        self.assertNotIn("[Doc 1]", payload["final_content"])
+        self.assertNotIn("iea.example", payload["final_content"])
+        self.assertTrue(
+            payload["final_content"].startswith("CCS works _(reference removed)_.")
+        )
+
+    async def test_final_event_unchanged_when_citations_valid(self):
+        docs = [{"document_url": "https://example.org/doc1"}]
+
+        async def fake_stream(**kwargs):
+            yield {"status": "processing", "docs": docs}
+            yield {
+                "status": "streaming",
+                "content": "Valid [[Doc 1]](https://example.org/doc1).",
+            }
+            yield {"status": "stop", "content": ""}
+
+        payload, _ = await self._final_event(fake_stream)
+
+        self.assertEqual(payload["content"], "")
         self.assertNotIn("final_content", payload)
 
     async def test_stream_error_emits_error_event_and_skips_registration(self):
@@ -335,6 +409,91 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
                 pass
 
         self.assertIn("qdrant down", logger.error.call_args.args)
+
+
+class TestPersistValidatedAnswer(unittest.IsolatedAsyncioTestCase):
+    async def _persist(self, chatfactory, changed=True, ids=("m1",), memory_ctx=None):
+        @asynccontextmanager
+        async def default_ctx(*args, **kwargs):
+            yield "memory"
+
+        with mock.patch.object(
+            chat_utils, "_agent_memory", side_effect=memory_ctx or default_ctx
+        ) as ctx:
+            result = await chat_utils._persist_validated_answer(
+                db_uri="postgresql://test",
+                async_dict_row_factory=mock.Mock(),
+                chatfactory=chatfactory,
+                thread_id=uuid.uuid4(),
+                message_ids=list(ids),
+                docs=[{"document_url": "https://example.org/1"}],
+                query="why?",
+                changed=changed,
+            )
+        return result, ctx
+
+    async def test_unchanged_answer_opens_no_connection(self):
+        chatfactory = mock.Mock()
+        chatfactory.agent_store_validated_answer = mock.AsyncMock()
+
+        for changed, ids in ((False, ("m1",)), (True, ())):
+            result, ctx = await self._persist(chatfactory, changed, ids)
+            self.assertFalse(result)
+            ctx.assert_not_called()
+        chatfactory.agent_store_validated_answer.assert_not_called()
+
+    async def test_changed_answer_is_written_with_turn_ids_and_validator(self):
+        chatfactory = mock.Mock()
+        chatfactory.agent_store_validated_answer = mock.AsyncMock(return_value=True)
+
+        result, _ = await self._persist(chatfactory, ids=("pre", "answer"))
+
+        self.assertTrue(result)
+        _, memory, ids, validate = (
+            chatfactory.agent_store_validated_answer.await_args.args
+        )
+        self.assertEqual((memory, ids), ("memory", ["pre", "answer"]))
+        # the validator uses this turn's documents
+        self.assertEqual(
+            validate("See [Doc 1]."), "See [[Doc 1]](https://example.org/1)."
+        )
+        self.assertNotIn("fake", validate("See [[Doc 1]](https://fake.example)."))
+
+    async def test_failure_is_logged_without_its_message(self):
+        @asynccontextmanager
+        async def failing_ctx(*args, **kwargs):
+            raise psycopg.OperationalError("password=secret host unreachable")
+            yield
+
+        chatfactory = mock.Mock()
+        with self.assertLogs(chat_utils.logger.name, level="ERROR") as logs:
+            result, _ = await self._persist(chatfactory, memory_ctx=failing_ctx)
+
+        self.assertFalse(result)
+        self.assertNotIn("secret", " ".join(logs.output))
+
+    async def test_write_completes_when_the_client_disconnects_during_it(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        done = []
+
+        async def slow_store(*args):
+            started.set()
+            await release.wait()
+            done.append(True)
+            return True
+
+        chatfactory = mock.Mock()
+        chatfactory.agent_store_validated_answer = slow_store
+
+        task = asyncio.ensure_future(self._persist(chatfactory))
+        await started.wait()
+        task.cancel()  # what a client disconnect does to the response generator
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        release.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertEqual(done, [True])
 
 
 if __name__ == "__main__":
