@@ -8,42 +8,9 @@ class TestAbstChatUtils(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.chat = abst_chat.AbstractChat()
 
-    def test_extract_agent_chunk(self):
-        # Not a dict
-        self.assertIsNone(next(self.chat._extract_agent_chunk("notadict"), None))
-        # With tools
-        chunk = {
-            "tools": {"messages": [mock.Mock(artifact=[1, 2, 3])]},
-            "content": "foo",
-        }
-        result = next(self.chat._extract_agent_chunk(chunk))
-        self.assertEqual(result["status"], "processing")
-        self.assertEqual(result["step"], "analyzing_resources")
-        self.assertNotIn("content", result)
-        # With model and finish_reason tool_calls
-        chunk = {
-            "model": {
-                "messages": [
-                    mock.Mock(response_metadata={"finish_reason": "tool_calls"})
-                ]
-            }
-        }
-        result = next(self.chat._extract_agent_chunk(chunk))
-        self.assertEqual(result["status"], "processing")
-        self.assertEqual(result["step"], "fetching_resources")
-        self.assertNotIn("content", result)
-        # With model and finish_reason stop (content kept as streaming)
-        chunk = {
-            "model": {
-                "messages": [
-                    mock.Mock(
-                        response_metadata={"finish_reason": "stop"}, content="done"
-                    )
-                ]
-            }
-        }
-        result = next(self.chat._extract_agent_chunk(chunk))
-        self.assertEqual(result["status"], "streaming")
+    def test_extract_agent_chunk_skips_what_is_not_a_message_tuple(self):
+        for chunk in ("notatuple", {"model": {"messages": []}}, ("a", "b", "c")):
+            self.assertIsNone(next(self.chat._extract_agent_chunk(chunk), None))
 
     def test_extract_agent_chunk_messages_tuple(self):
         msg = mock.Mock(content="hello", response_metadata={})

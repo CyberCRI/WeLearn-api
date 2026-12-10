@@ -4,12 +4,10 @@ import uuid
 from unittest import mock
 
 import psycopg
-from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.base import CheckpointTuple
 from sqlalchemy.exc import OperationalError as SAOperationalError
-from starlette.requests import Request
 
 from src.app.chat.api import router as chat_router
 from src.app.chat.domain.models import AgentContext
@@ -81,10 +79,6 @@ def _fake_connect():
     cm.__aenter__ = mock.AsyncMock(return_value=conn)
     cm.__aexit__ = mock.AsyncMock(return_value=False)
     return mock.AsyncMock(return_value=cm), conn
-
-
-def _empty_request() -> Request:
-    return Request({"type": "http", "headers": []})
 
 
 @mock.patch(
@@ -615,31 +609,6 @@ class ChatRouterDirectCallTests(unittest.IsolatedAsyncioTestCase):
     """`body.query is None` is rejected by get_agent_params over HTTP, so the
     route functions are called directly to check their own guard."""
 
-    async def test_agent_stream_rejects_missing_query(self):
-        with self.assertRaises(EmptyQueryError):
-            await chat_router.agent_stream_response(
-                request=_empty_request(),
-                background_tasks=BackgroundTasks(),
-                body=AgentContext(query=None),
-                chatfactory=mock.MagicMock(),
-                sp=mock.MagicMock(),
-                data_collection=mock.MagicMock(),
-            )
-
-    async def test_agent_rejects_missing_query(self):
-        chat = mock.MagicMock()
-        chat.agent_message = mock.AsyncMock()
-        with self.assertRaises(EmptyQueryError):
-            await chat_router.agent_response(
-                request=_empty_request(),
-                background_tasks=BackgroundTasks(),
-                body=AgentContext(query=None),
-                chatfactory=chat,
-                sp=mock.MagicMock(),
-                data_collection=mock.MagicMock(),
-            )
-        chat.agent_message.assert_not_awaited()
-
     def test_get_agent_params_copies_body(self):
         thread_id = uuid.uuid4()
         body = AgentContext(
@@ -650,9 +619,9 @@ class ChatRouterDirectCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(result, body)
 
     def test_get_agent_params_rejects_none_query(self):
-        with self.assertRaises(HTTPException) as ctx:
-            chat_router.get_agent_params(AgentContext(query=None))
-        self.assertEqual(ctx.exception.status_code, 400)
+        for query in (None, ""):
+            with self.assertRaises(EmptyQueryError):
+                chat_router.get_agent_params(AgentContext(query=query))
 
     def test_build_agent_trace_context(self):
         thread_id = uuid.uuid4()

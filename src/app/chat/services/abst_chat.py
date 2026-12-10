@@ -1,18 +1,6 @@
 """
-abst_chat.py
-
-This module defines the abstract base class for chat services and its concrete implementations for different chat providers.
-It also includes a factory class to create instances of these chat services based on the specified type.
-
-Classes:
-    AbstractChat: An abstract base class for chat services.
-    Open_Chat: A concrete implementation of AbstractChat for OpenAI.
-    Mistral_Chat: A concrete implementation of AbstractChat for Mistral.
-    Azure_Chat: A concrete implementation of AbstractChat for Azure.
-    ChatFactory: A factory class to create instances of chat services.
-
-Functions:
-    create_chat: Creates an instance of a chat service based on the specified type and model.
+The chat agent: a LangChain agent on ChatMistralAI with the WeLearn search tool,
+its middleware, and the reading of a thread's stored conversation.
 """
 
 import uuid
@@ -195,41 +183,7 @@ class AbstractChat(ABC):
             raise
 
     def _extract_agent_chunk(self, chunk):
-        if isinstance(chunk, dict):
-            if chunk.get("tools"):
-                yield {
-                    "status": "processing",
-                    "step": "analyzing_resources",
-                    "docs": chunk["tools"]["messages"][0].artifact,
-                }
-
-            elif chunk.get("model"):
-                messages = chunk["model"].get("messages")
-                if not messages:
-                    logger.debug("agent_stream chunk_skipped=missing_or_empty_messages")
-                    return None
-
-                last_message = messages[-1]
-                response_metadata = (
-                    getattr(last_message, "response_metadata", None) or {}
-                )
-                finish_reason = response_metadata.get("finish_reason")
-
-                if finish_reason == "tool_calls":
-                    yield {
-                        "status": "processing",
-                        "step": "fetching_resources",
-                    }
-                else:
-                    content = message_text(getattr(last_message, "content", ""))
-                    if content:
-                        yield {
-                            "status": "streaming",
-                            "step": "generating_answer",
-                            "content": content,
-                        }
-            return None
-
+        # stream_mode="messages" yields (message, metadata) tuples
         if not (isinstance(chunk, tuple) and len(chunk) == 2):
             logger.debug(
                 "agent_stream chunk_skipped=invalid_type type=%s",
