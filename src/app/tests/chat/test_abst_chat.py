@@ -1,15 +1,89 @@
+import json
 import unittest
+import uuid
+from typing import Iterator
 from unittest import mock
 
 from langchain.agents.middleware import ClearToolUsesEdit, SummarizationMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGenerationChunk
+from langgraph.checkpoint.memory import InMemorySaver
 
+from src.app.chat.domain.models import ChatHistoryMessage
 from src.app.chat.services import prompts
 from src.app.chat.services.abst_chat import (
     AbstractChat,
     _PersistClearedToolUses,
     _ReinforceHardConstraints,
+    _ValidateCitations,
 )
+from src.app.chat.services.thread_access import OWNER_METADATA_KEY
+from src.app.shared.domain.documents import EnhancedDocumentSlice
+
+SEARCH_TOOL = "get_resources_about_sustainability"
+GOOD_URL = "https://example.org/water"
+
+
+def _search_call(call_id: str = "call_1") -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {"name": SEARCH_TOOL, "args": {"rag_query": "water"}, "id": call_id}
+        ],
+    )
+
+
+def _doc(url: str = GOOD_URL) -> EnhancedDocumentSlice:
+    return EnhancedDocumentSlice(
+        score=0.8,
+        id=uuid.uuid4(),
+        payload={
+            "document_corpus": "test",
+            "document_desc": "desc",
+            "document_details": {},
+            "document_id": uuid.uuid4(),
+            "document_lang": "en",
+            "document_sdg": [6],
+            "document_title": "Clean water report",
+            "document_url": url,
+            "slice_content": "Access to clean water improved.",
+            "slice_sdg": 6,
+        },
+    )
+
+
+class _ScriptedModel(GenericFakeChatModel):
+    """Answers with the scripted messages in order; streams a tool call in one
+    chunk, as Mistral does (the fake model only streams text)."""
+
+    def bind_tools(self, tools, **kwargs):  # noqa: ANN001, ARG002
+        return self
+
+    def _stream(
+        self, messages, stop=None, run_manager=None, **kwargs  # noqa: ANN001
+    ) -> Iterator[ChatGenerationChunk]:
+        message = next(self.messages)
+        if not message.tool_calls:
+            self.messages = iter([message, *self.messages])
+            yield from super()._stream(messages, stop, run_manager, **kwargs)
+            return
+        call = message.tool_calls[0]
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "name": call["name"],
+                        "args": json.dumps(call["args"]),
+                        "id": call["id"],
+                        "index": 0,
+                    }
+                ],
+                response_metadata={"finish_reason": "tool_calls"},
+                chunk_position="last",
+            )
+        )
 
 
 class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
@@ -31,9 +105,9 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
 
         _, kwargs = mock_create_agent.call_args
         middleware = kwargs["middleware"]
-        self.assertEqual(len(middleware), 3)
+        self.assertEqual(len(middleware), 4)
 
-        clear_uses, summarization, reinforcement = middleware
+        clear_uses, summarization, reinforcement, citations = middleware
 
         self.assertIsInstance(clear_uses, _PersistClearedToolUses)
         edit = clear_uses._edit
@@ -46,6 +120,7 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summarization.trigger, ("tokens", 32000))
 
         self.assertIsInstance(reinforcement, _ReinforceHardConstraints)
+        self.assertIsInstance(citations, _ValidateCitations)
 
     async def test_persist_cleared_tool_uses_evicts_older_results_only(self):
         edit = ClearToolUsesEdit(
@@ -138,7 +213,155 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             history,
             [
-                {"role": "user", "content": "hello"},
-                {"role": "assistant", "content": "Hi, how can I help?"},
+                ChatHistoryMessage(role="user", content="hello"),
+                ChatHistoryMessage(role="assistant", content="Hi, how can I help?"),
             ],
         )
+
+
+class TestValidateCitations(unittest.TestCase):
+    def setUp(self):
+        self.middleware = _ValidateCitations()
+
+    def _after_model(self, messages):  # noqa: ANN001
+        return self.middleware.after_model({"messages": messages}, runtime=None)
+
+    def _turn(self, answer: AIMessage):
+        return [
+            HumanMessage(content="q"),
+            _search_call(),
+            ToolMessage(content="...", tool_call_id="call_1", artifact=[_doc()]),
+            answer,
+        ]
+
+    def test_replaces_the_answer_with_its_checked_text(self):
+        answer = AIMessage(
+            content="Valid [Doc 1]. Invented [[Doc 1]](https://invented.example/r).",
+            id="answer-1",
+        )
+
+        update = self._after_model(self._turn(answer))
+
+        [checked] = update["messages"]
+        self.assertEqual(checked.id, "answer-1")
+        self.assertEqual(checked.content, f"Valid [[Doc 1]]({GOOD_URL}). Invented.")
+        self.assertEqual(checked.response_metadata["citations_removed"], 1)
+
+    def test_leaves_a_valid_answer_alone(self):
+        answer = AIMessage(content=f"Valid [[Doc 1]]({GOOD_URL}).", id="a")
+        self.assertIsNone(self._after_model(self._turn(answer)))
+
+    def test_waits_for_the_final_answer(self):
+        messages = [HumanMessage(content="q"), _search_call()]
+        self.assertIsNone(self._after_model(messages))
+
+    def test_checks_text_written_before_the_search(self):
+        preamble = AIMessage(
+            content="Searching [[Doc 3]](https://old.example).",
+            tool_calls=_search_call().tool_calls,
+            id="pre",
+        )
+        messages = [
+            HumanMessage(content="q"),
+            preamble,
+            ToolMessage(content="...", tool_call_id="call_1", artifact=[_doc()]),
+            AIMessage(content="Answer [Doc 1].", id="answer"),
+        ]
+
+        update = self._after_model(messages)
+
+        by_id = {m.id: m.content for m in update["messages"]}
+        self.assertEqual(by_id["pre"], "Searching.")
+        self.assertEqual(by_id["answer"], f"Answer [[Doc 1]]({GOOD_URL}).")
+
+    def test_turn_without_search_uses_the_previous_documents(self):
+        messages = self._turn(AIMessage(content="First.", id="a1")) + [
+            HumanMessage(content="follow-up"),
+            AIMessage(content="Again [Doc 1] and [Doc 2].", id="a2"),
+        ]
+
+        [checked] = self._after_model(messages)["messages"]
+
+        self.assertEqual(checked.id, "a2")
+        self.assertEqual(checked.content, f"Again [[Doc 1]]({GOOD_URL}).")
+
+    def test_removes_every_citation_when_nothing_was_retrieved(self):
+        messages = [
+            HumanMessage(content="q"),
+            AIMessage(content="CCS works [[Doc 1]](https://iea.example).", id="a"),
+        ]
+
+        [checked] = self._after_model(messages)["messages"]
+
+        self.assertEqual(checked.content, "CCS works.")
+
+
+class TestCitationsInTheStoredConversation(unittest.IsolatedAsyncioTestCase):
+    """The real agent graph, with a scripted model and an in-memory
+    checkpointer: the conversation stores the checked answer."""
+
+    def setUp(self):
+        self.memory = InMemorySaver()
+        self.thread_id = uuid.uuid4()
+        self.owner = uuid.uuid4()
+        self.script = [
+            _search_call(),
+            AIMessage(
+                content=f"Valid [[Doc 1]]({GOOD_URL}). "
+                "Invented [[Doc 1]](https://invented.example/r)."
+            ),
+        ]
+        for target, kwargs in (
+            (
+                "src.app.chat.services.abst_chat.ChatMistralAI",
+                {"side_effect": lambda **_: _ScriptedModel(messages=iter(self.script))},
+            ),
+            (
+                "src.app.chat.services.agent.resolve_corpora",
+                {"new": mock.AsyncMock(return_value=None)},
+            ),
+        ):
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.sp = mock.Mock(search_handler=mock.AsyncMock(return_value=[_doc()]))
+        self.chat = AbstractChat()
+
+    async def _ask(self, streamed: bool):
+        return await self.chat.agent_message(
+            query="How is access to water changing?",
+            memory=self.memory,
+            thread_id=self.thread_id,
+            sp=self.sp,
+            background_tasks=mock.Mock(),
+            streamed_ans=streamed,
+            owner_user_id=self.owner,
+        )
+
+    async def _stored_answer(self) -> ChatHistoryMessage:
+        history = await AbstractChat().agent_get_history(self.thread_id, self.memory)
+        return history[-1]
+
+    async def test_invoked_answer_is_stored_checked(self):
+        res = await self._ask(streamed=False)
+
+        expected = f"Valid [[Doc 1]]({GOOD_URL}). Invented."
+        self.assertEqual(res["messages"][-1].content, expected)
+        stored = await self._stored_answer()
+        self.assertEqual(stored.content, expected)
+        self.assertEqual(stored.citations_removed, 1)
+        checkpoint = await self.memory.aget_tuple(
+            {"configurable": {"thread_id": str(self.thread_id)}}
+        )
+        self.assertEqual(checkpoint.metadata[OWNER_METADATA_KEY], str(self.owner))
+
+    async def test_streamed_answer_is_sent_once_and_stored_checked(self):
+        chunks = [chunk async for chunk in await self._ask(streamed=True)]
+
+        streamed = "".join(
+            c["content"] for c in chunks if c.get("status") == "streaming"
+        )
+        self.assertEqual(streamed, self.script[-1].content)
+        stored = await self._stored_answer()
+        self.assertEqual(stored.content, f"Valid [[Doc 1]]({GOOD_URL}). Invented.")
+        self.assertEqual(stored.citations_removed, 1)

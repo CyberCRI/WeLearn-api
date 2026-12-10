@@ -66,8 +66,11 @@ class QnATests(unittest.IsolatedAsyncioTestCase):
     def test_chat_agent(self, agent_message_mock, *mocks):
         agent_message_mock.return_value = {
             "messages": [
-                mock.Mock(content="Agent response 1"),
-                mock.Mock(content="Agent response 2"),
+                HumanMessage(content="What are the SDGs?"),
+                AIMessage(
+                    content="Agent response.",
+                    response_metadata={"citations_removed": 1},
+                ),
             ]
         }
 
@@ -83,7 +86,8 @@ class QnATests(unittest.IsolatedAsyncioTestCase):
                 headers={"X-API-Key": "test", "origin": "test"},
             )
             self.assertEqual(response.status_code, 200)
-            self.assertIn("content", response.json())
+            self.assertEqual(response.json()["content"], "Agent response.")
+            self.assertEqual(response.json()["citations_removed"], 1)
             self.assertIn("docs", response.json())
 
     @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)

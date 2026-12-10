@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated, Dict, cast
+from typing import Annotated, cast
 from uuid import UUID
 
 import psycopg
@@ -13,7 +13,11 @@ from src.app.chat.domain import models
 from src.app.chat.infra.queries import list_chat_threads_sync
 from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
-from src.app.chat.services.helpers import latest_tool_docs, linkify_missing_citations
+from src.app.chat.services.helpers import (
+    citations_removed,
+    latest_tool_docs,
+    message_text,
+)
 from src.app.chat.services.thread_access import (
     accessible_thread_memory,
     check_thread_access,
@@ -112,7 +116,7 @@ async def get_chat_history(
     request: Request,
     thread_id: UUID,
     chatfactory=Depends(get_chat_service),
-) -> list[Dict[str, str | list[Dict[str, str]] | None]]:
+) -> list[models.ChatHistoryMessage]:
     user_id = await resolve_caller_user_id(request)
     async with accessible_thread_memory(
         db_uri=DB_URI,
@@ -402,15 +406,16 @@ async def agent_response(
                 trace_context=trace_context,
             )
 
+    # the answer's citations were checked by the agent (_ValidateCitations)
+    answer = res["messages"][-1]
+    content = message_text(answer.content)
     docs = latest_tool_docs(res["messages"])
-    content = linkify_missing_citations(
-        cast(str, res["messages"][-1].content), docs or []
-    )
 
     agent_ans = {
         "content": content,
         "docs": docs,
         "thread_id": thread_id,
+        "citations_removed": citations_removed(answer),
     }
 
     try:

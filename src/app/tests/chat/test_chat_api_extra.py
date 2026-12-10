@@ -171,7 +171,7 @@ class ChatRouterTests(unittest.TestCase):
 
     def test_history_reads_from_agent_memory(self):
         thread_id = uuid.uuid4()
-        history = [{"role": "user", "content": "hi", "docs": None}]
+        history = [{"role": "user", "content": "hi", "citations_removed": 0}]
         self.chat.agent_get_history.return_value = history
 
         response = self.client.get(
@@ -435,7 +435,9 @@ class ChatRouterTests(unittest.TestCase):
         response = self._get_history(uuid.uuid4(), HEADERS_A)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [{"role": "user", "content": "hi"}])
+        self.assertEqual(
+            response.json(), [{"role": "user", "content": "hi", "citations_removed": 0}]
+        )
 
     def test_history_of_legacy_thread_without_owner_is_returned(self):
         self._legacy_thread()

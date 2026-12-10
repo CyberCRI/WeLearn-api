@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from enum import Enum
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -72,6 +72,19 @@ class AgentResponse(BaseModel):
     message_id: uuid.UUID | None = Field(
         default=None,
         description="Id of the stored answer, null when data collection did not record it.",
+    )
+    citations_removed: int = Field(
+        default=0,
+        description="Citations taken out of the answer because they pointed to no document the model was given.",
+    )
+
+
+class ChatHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    citations_removed: int = Field(
+        default=0,
+        description="Citations taken out of this answer because they pointed to no document the model was given.",
     )
 
 

@@ -10,7 +10,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import AsyncRowFactory, DictRow
 
 from src.app.chat.domain import models
-from src.app.chat.services.helpers import linkify_missing_citations
+from src.app.chat.services.helpers import validate_citations
 from src.app.search.services.search import SearchService
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.logger import logger as utils_logger
@@ -119,17 +119,19 @@ def _build_final_stream_payload(
     has_streamed_content: bool,
     docs: Any,
     thread_id: UUID,
+    citations_removed: int,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "content": final_content,
         "status": "stop",
         "docs": docs,
         "thread_id": thread_id,
+        "citations_removed": citations_removed,
     }
 
     if has_streamed_content:
         # the client appends every `content` it receives, so the streamed text
-        # is not sent again there; when linkification changed it, the whole
+        # is not sent again there; when the citation check changed it, the whole
         # answer goes in `final_content` for the client to replace it with
         payload["content"] = ""
         if final_content != streamed_content:
@@ -230,8 +232,10 @@ async def _stream_agent_response(
         yield _format_sse_event(json.dumps(_build_stream_error_payload(thread_id)))
         return
 
+    # the same check as the agent's (_ValidateCitations), on the streamed text
     streamed_content = final_content
-    final_content = linkify_missing_citations(final_content, docs)
+    validation = validate_citations(final_content, docs)
+    final_content = validation.text
 
     final_payload = _build_final_stream_payload(
         final_content=final_content,
@@ -239,6 +243,7 @@ async def _stream_agent_response(
         has_streamed_content=has_streamed_content,
         docs=docs,
         thread_id=thread_id,
+        citations_removed=validation.removed,
     )
 
     try:

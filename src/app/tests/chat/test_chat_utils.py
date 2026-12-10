@@ -224,6 +224,26 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
         _, kwargs = data_collection.register_chat_data.call_args
         self.assertEqual(kwargs["answer_content"], expected)
 
+    async def test_final_event_counts_the_citations_removed(self):
+        docs = [{"document_url": "https://example.org/doc1"}]
+
+        async def fake_stream(**kwargs):
+            yield {"status": "processing", "docs": docs}
+            yield {"status": "streaming", "content": "Valid [Doc 1]. "}
+            yield {
+                "status": "streaming",
+                "content": "Invented [[Doc 1]](https://fake.example/x).",
+            }
+            yield {"status": "stop", "content": ""}
+
+        payload, data_collection = await self._final_event(fake_stream)
+
+        expected = "Valid [[Doc 1]](https://example.org/doc1). Invented."
+        self.assertEqual(payload["final_content"], expected)
+        self.assertEqual(payload["citations_removed"], 1)
+        _, kwargs = data_collection.register_chat_data.call_args
+        self.assertEqual(kwargs["answer_content"], expected)
+
     async def test_final_event_omits_final_content_when_nothing_to_linkify(self):
         async def fake_stream(**kwargs):
             yield {"status": "streaming", "content": "No citation here."}
@@ -233,6 +253,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(payload["content"], "")
         self.assertNotIn("final_content", payload)
+        self.assertEqual(payload["citations_removed"], 0)
 
     async def test_final_event_sends_linkified_content_when_nothing_streamed(self):
         docs = [{"document_url": "https://example.org/doc1"}]
