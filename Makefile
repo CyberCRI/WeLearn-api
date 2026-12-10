@@ -1,16 +1,10 @@
-.PHONY: run-dev run-poetry generate-baml generate-baml-poetry lint lint-check lint-check-poetry test test-poetry openapi openapi-poetry ci-poetry eval-tutor install-hooks docs-settings
-
-generate-baml:
-	baml-cli generate --from ./src/app/baml_src
-
-generate-baml-poetry:
-	poetry run baml-cli generate --from ./src/app/baml_src
+.PHONY: run-dev run-poetry lint lint-check lint-check-poetry test test-poetry openapi openapi-poetry ci-poetry eval-tutor install-hooks docs-settings
 
 # regenerate openapi.json, the contract WeLearn-client is generated from
-openapi-poetry: generate-baml-poetry
+openapi-poetry:
 	poetry run python -m src.export_openapi
 
-openapi: generate-baml
+openapi:
 	python -m src.export_openapi
 
 # regenerate docs/settings.md (flags and limits by environment) from config.py and the Helm
@@ -18,10 +12,10 @@ openapi: generate-baml
 docs-settings:
 	python3 src/app/core/settings_doc.py
 
-run-poetry: generate-baml-poetry
+run-poetry:
 	poetry run uvicorn src.main:app --reload
 
-run-dev: generate-baml
+run-dev:
 	uvicorn src.main:app --reload
 
 lint:
@@ -43,15 +37,15 @@ lint-check-poetry:
 	poetry run black --check --diff src
 	poetry run lint-imports
 
-test-poetry: generate-baml-poetry
+test-poetry:
 	poetry run pytest -s -v --cov=src --cov-report=term-missing --cov-fail-under=90 --cov-report=html
 
-test: generate-baml
+test:
 	pytest -s -v --cov=src --cov-report=term-missing --cov-fail-under=90 --cov-report=html
 
 # tutor prompts on the test syllabi with the real model, never in CI. Run with unittest,
 # not pytest: the settings (Mistral key, LangSmith) come from .env, not pytest.ini's dummy env
-eval-tutor: generate-baml-poetry
+eval-tutor:
 	TUTOR_EVAL=1 poetry run python -m unittest -v src.app.tests.tutor.llm.test_eval
 
 # what the lint-and-test CI job runs; used by the pre-push hook

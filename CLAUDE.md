@@ -14,9 +14,8 @@ The project uses Poetry. The virtualenv lives in `.venv/`, and Python is 3.12–
 
 ```bash
 poetry install                     # install deps (incl. dev group) — human approval required, see rules above
-make generate-baml-poetry          # regenerate src/app/baml_client from src/app/baml_src (required before running or testing)
-make run-poetry                    # generate BAML + uvicorn src.main:app --reload (port 8000)
-make test-poetry                   # generate BAML + full pytest run with coverage gate (--cov-fail-under=90)
+make run-poetry                    # uvicorn src.main:app --reload (port 8000)
+make test-poetry                   # full pytest run with coverage gate (--cov-fail-under=90)
 make lint                          # flake8, isort, black, lint-imports
 make openapi-poetry                # regenerate openapi.json (the API/client contract) — commit it with the code change
 make docs-settings                 # regenerate docs/settings.md (flags and limits by environment) — commit it with the change
@@ -26,7 +25,6 @@ make docs-settings                 # regenerate docs/settings.md (flags and limi
 - **Test env vars:** `pytest.ini` injects every required env var through `pytest-env`, so no `.env` is needed to run tests.
 - **Lint fixes files:** `make lint` runs `isort src` and `black src` without `--check`, so it **rewrites files**. Run it before committing, then review the diff.
 - **Dependency contracts:** `lint-imports` enforces the import rules in `pyproject.toml` (`[tool.importlinter]`) and fails the build on a violation.
-- **Generated code:** `src/app/baml_client/` is generated and gitignored. Never edit it by hand. Change the `.baml` files under `src/app/baml_src/` and regenerate.
 
 ## Architecture
 
@@ -76,16 +74,11 @@ Code that several features need goes in `shared/`. That includes domain exceptio
   - **Agent memory:** conversations persist through LangGraph `AsyncPostgresSaver` in the `agent_related` schema, keyed by `thread_id`. `chat/infra/agent_memory.py` holds one connection pool per process (at most `CHAT_DB_POOL_MAX_SIZE` connections); `agent_memory()` gives each request its own checkpointer on it. The agent graph is built once per process (`get_chat_service` returns one service) and bound to each request's checkpointer.
   - **Streaming:** endpoints return SSE through generators in `chat/services/chat_utils.py`.
 - **Tutor:** there are two generation paths.
-  - **BAML pipeline (`tutor/services/orchestrator.py::SyllabusOrchestrator`):**
-    - runs the `b_agents/*` wrappers, one per BAML function, in phases;
-    - is used by the `/tutor/syllabus/*` step endpoints and `/tutor/api/generate`;
-    - uses BAML prompts in `src/app/baml_src/agents/tutor/*.baml`, with types in `types.baml` and the Mistral client in `clients.baml`;
-    - code imports the **async** client: `from src.app.baml_client.async_client import b, types`.
   - **LangChain path (`tutor/services/tutor.py` + `syllabus.py`):**
     - used by `/tutor/syllabus`;
     - single pass when `TUTOR_SINGLE_PASS=True` (the default);
     - otherwise falls back to the legacy three-agent chain in `agents.py`.
-  - **Syllabus v2 (`tutor/services/llm.py`, LangChain + LangSmith; BAML is not used and will be removed):**
+  - **Syllabus v2 (`tutor/services/llm.py`, LangChain + LangSmith):**
     - every LLM function goes through `structured_call(prompt_name, lang, schema, data, variables)`: Pydantic output, one retry, then `UnusableLLMOutputError` (502);
     - prompts are files, one per function, written in English: `tutor/domain/prompts/<name>.md` (Jinja2, trusted `variables` only). `lang` only sets the answer's language (rule added by the code, `{{ output_language }}` in the template); there are no per-language copies. **To change a prompt, edit that file** and read `prompts/README.md`;
     - untrusted text (the course, WeLearn resources) only goes in `data`, sent as tagged blocks in the human message; never interpolate it into a prompt file;
