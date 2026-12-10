@@ -363,7 +363,12 @@ class AbstractChat(ABC):
         messages = state.values.get("messages", [])
 
         return [
-            {"role": "user" if m.type == "human" else "assistant", "content": m.content}
+            {
+                "role": "user" if m.type == "human" else "assistant",
+                # a model can answer with a list of content blocks; the history
+                # returns plain text
+                "content": self._extract_text_from_message_content(m.content),
+            }
             for m in messages
             if m.type in ("human", "ai")
         ]
