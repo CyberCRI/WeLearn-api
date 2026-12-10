@@ -104,24 +104,6 @@ files = [
 ]
 
 [[package]]
-name = "baml-py"
-version = "0.226.3"
-description = "BAML v0 — Python runtime for baml_client"
-optional = false
-python-versions = ">=3.10"
-groups = ["main"]
-files = [
-    {file = "baml_py-0.226.3-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:672b85e59a512bc13044f4a1f1413ac4d31d9ab14d9f2ba53a596db2f05c0446"},
-    {file = "baml_py-0.226.3-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:a74882530021c765f2b747d28e3d489b2716ea7fab5f2f924003578b94f3b5cf"},
-    {file = "baml_py-0.226.3-cp38-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0816aaf63979384af4397a71c8c20697453aed855fcedec18f41987239380af7"},
-    {file = "baml_py-0.226.3-cp38-abi3-manylinux_2_24_aarch64.whl", hash = "sha256:7ba4176e6aa645dca57485abe2ff960c4941a6c0ca55b04a9b9a2cf847712000"},
-    {file = "baml_py-0.226.3-cp38-abi3-musllinux_1_1_aarch64.whl", hash = "sha256:a10837e860e07a73e6b7ed244f018eb84a20b3ddd7295c2e6cab3c8dfee8f2cc"},
-    {file = "baml_py-0.226.3-cp38-abi3-musllinux_1_1_x86_64.whl", hash = "sha256:9467efb03c02f889536c89a09b9a379577cb17d251b3c78ae78c0d4b1e05fedd"},
-    {file = "baml_py-0.226.3-cp38-abi3-win_amd64.whl", hash = "sha256:1d7d6c2df88e4292736c9584fcc3832c1d60df1a805f6692d0443e30f556954e"},
-    {file = "baml_py-0.226.3-cp38-abi3-win_arm64.whl", hash = "sha256:71acd1f8e08aea2abab7f230300962cbb17188133d99f2278b32ac13df8b6eff"},
-]
-
-[[package]]
 name = "beautifulsoup4"
 version = "4.15.0"
 description = "Screen-scraping library"
@@ -7333,4 +7315,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.15"
-content-hash = "575d4a0809eb3027ead12ab28101917354baf6ccd7ee5f34974c6e110cb53fd9"
+content-hash = "f685a175842b3aabae3a024b6e4ba91a656a744f66ebf8a82c69c6a28302aa09"

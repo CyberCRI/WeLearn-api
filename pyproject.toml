@@ -44,7 +44,6 @@ langchain-mistralai = "^1.1.2"
 langgraph = "^1.1.10"
 langsmith = "^0.10.11"
 pandas = { version = "^3.0.3", markers = "python_version >= '3.11'" }
-baml-py = "^0.226.1"
 fastapi-mcp = "^0.4.0"
 pyjwt = {extras = ["crypto"], version = "^2.10.0"}
 certifi = "^2026.10.19"
