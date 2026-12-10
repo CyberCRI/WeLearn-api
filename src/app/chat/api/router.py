@@ -6,6 +6,7 @@ import psycopg
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import AsyncRowFactory, DictRow, dict_row
 
@@ -13,7 +14,11 @@ from src.app.chat.domain import models
 from src.app.chat.infra.queries import list_chat_threads_sync
 from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
-from src.app.chat.services.helpers import latest_tool_docs, linkify_missing_citations
+from src.app.chat.services.helpers import (
+    enforce_citation_provenance,
+    latest_tool_docs,
+    validate_citations,
+)
 from src.app.chat.services.thread_access import (
     accessible_thread_memory,
     check_thread_access,
@@ -40,6 +45,51 @@ from src.app.user.services.guest_quota import (
 )
 
 logger = utils_logger(__name__)
+
+
+async def _validated_answer(
+    res: Dict,
+    query: str,
+    thread_id: UUID,
+    chatfactory,
+    memory: AsyncPostgresSaver | None,
+) -> tuple[str, list | None]:
+    """
+    FIX01: the agent's answer with only the citations that point to documents
+    the model was given, and its documents. When validation changed the answer
+    and the thread is checkpointed, the validated text of this turn's model
+    messages (the AI messages after the last human message) is stored in the
+    checkpoint, so history and later turns see what the user saw. A failure to
+    store it is logged and does not affect the answer returned.
+    """
+    messages = res["messages"]
+    docs = latest_tool_docs(messages)
+    raw_content = cast(str, messages[-1].content)
+    content = enforce_citation_provenance(raw_content, docs or [], query, thread_id)
+    if memory is None or content == raw_content:
+        return content, docs
+
+    turn_ids: list[str] = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage) and message.id:
+            turn_ids.insert(0, message.id)
+    try:
+        await chatfactory.agent_store_validated_answer(
+            thread_id,
+            memory,
+            turn_ids,
+            lambda text: validate_citations(text, docs, query=query).text,
+        )
+    except Exception as e:
+        logger.error(
+            "Validated answer not persisted thread_id=%s error=%s",
+            thread_id,
+            describe_error(e),
+        )
+    return content, docs
+
 
 router = APIRouter()
 
@@ -392,6 +442,9 @@ async def agent_response(
                     trace_context=trace_context,
                     owner_user_id=user_id,
                 )
+            content, docs = await _validated_answer(
+                res, body.query, thread_id, chatfactory, memory
+            )
     else:
         async with quota.spend():
             res = await chatfactory.agent_message(
@@ -401,11 +454,9 @@ async def agent_response(
                 sp=sp,
                 trace_context=trace_context,
             )
-
-    docs = latest_tool_docs(res["messages"])
-    content = linkify_missing_citations(
-        cast(str, res["messages"][-1].content), docs or []
-    )
+        content, docs = await _validated_answer(
+            res, body.query, thread_id, chatfactory, None
+        )
 
     agent_ans = {
         "content": content,

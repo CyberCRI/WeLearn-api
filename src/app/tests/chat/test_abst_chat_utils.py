@@ -46,13 +46,20 @@ class TestAbstChatUtils(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "streaming")
 
     def test_extract_agent_chunk_messages_tuple(self):
-        msg = mock.Mock(content="hello", response_metadata={})
+        msg = mock.Mock(content="hello", response_metadata={}, id="run-1")
         chunk = (msg, {"langgraph_node": "model"})
 
         result = next(self.chat._extract_agent_chunk(chunk))
         self.assertEqual(
             result,
-            {"status": "streaming", "step": "generating_answer", "content": "hello"},
+            {
+                "status": "streaming",
+                "step": "generating_answer",
+                "content": "hello",
+                # internal, for FIX01; not part of the SSE payload
+                "message_id": "run-1",
+                "node": "model",
+            },
         )
 
     def test_extract_agent_chunk_messages_tuple_tool_call(self):

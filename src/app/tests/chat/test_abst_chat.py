@@ -2,7 +2,7 @@ import unittest
 from unittest import mock
 
 from langchain.agents.middleware import ClearToolUsesEdit, SummarizationMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.app.chat.services import prompts
 from src.app.chat.services.abst_chat import (
@@ -98,13 +98,27 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(cleared.artifact)
         self.assertEqual(kept.artifact, [{"id": "new"}])
 
-    def test_reinforce_hard_constraints_appends_reminder_to_last_human_message(self):
+    def test_reinforce_hard_constraints_sends_reminder_as_system_message_before_last_human_message(
+        self,
+    ):
         middleware = _ReinforceHardConstraints()
+        history = [
+            HumanMessage(content="hi"),
+            AIMessage(content="Hello."),
+            HumanMessage(content="hello"),
+        ]
 
-        result = middleware._with_reminder([HumanMessage(content="hello")])
+        result = middleware._with_reminder(history)
 
-        self.assertTrue(result[-1].content.startswith("hello"))
-        self.assertIn(prompts.AGENT_REMINDER_PROMPT, result[-1].content)
+        # the user's own text is untouched and still the last message
+        self.assertIsInstance(result[-1], HumanMessage)
+        self.assertEqual(result[-1].content, "hello")
+        # the reminder is its own system message, right before it
+        self.assertIsInstance(result[-2], SystemMessage)
+        self.assertEqual(result[-2].content, prompts.AGENT_REMINDER_PROMPT)
+        self.assertEqual(len(result), 4)
+        # the input list (the persisted state) is not modified
+        self.assertEqual(len(history), 3)
 
     def test_reinforce_hard_constraints_leaves_non_human_last_message_alone(self):
         middleware = _ReinforceHardConstraints()
