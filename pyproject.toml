@@ -34,7 +34,7 @@ langchain = "^1.2.18"
 langchain-core = "^1.3.2"
 langgraph-checkpoint-postgres = ">=2.0.23,<4.0.0"
 psycopg = {extras = ["binary"], version = "^3.2.10"}
-welearn-database = "1.5.9.dev0"
+welearn-database = "1.6.1"
 urllib3 = "^2.6.3"
 refinedoc = "^1.0.1"
 httpx = "^0.28.1"
@@ -92,7 +92,6 @@ forbidden_modules = [
     "src.app.chat",
     "src.app.data_collection",
     "src.app.metric",
-    "src.app.micro_learning",
     "src.app.search",
     "src.app.tutor",
     "src.app.user",
@@ -111,8 +110,6 @@ source_modules = [
     "src.app.data_collection.services",
     "src.app.metric.domain",
     "src.app.metric.infra",
-    "src.app.micro_learning.infra",
-    "src.app.micro_learning.services",
     "src.app.search.domain",
     "src.app.search.infra",
     "src.app.search.services",
@@ -128,7 +125,6 @@ forbidden_modules = [
     "src.app.bibliography.api",
     "src.app.chat.api",
     "src.app.metric.api",
-    "src.app.micro_learning.api",
     "src.app.search.api",
     "src.app.tutor.api",
     "src.app.user.api",
@@ -141,7 +137,6 @@ modules = [
     "src.app.bibliography.api",
     "src.app.chat.api",
     "src.app.metric.api",
-    "src.app.micro_learning.api",
     "src.app.search.api",
     "src.app.tutor.api",
     "src.app.user.api",

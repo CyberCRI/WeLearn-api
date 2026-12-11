@@ -62,15 +62,6 @@ class SearchInputLimitsTests(TestCase):
                     )
                     self.assert_rejected(response, "relevance_factor")
 
-    def test_influence_factor_out_of_range(self):
-        for path in ("/by_slices", "/by_document"):
-            for value in (-1, 10.5):
-                with self.subTest(path=path, value=value):
-                    response = self.post(
-                        f"{path}?influence_factor={value}", json={"query": "water"}
-                    )
-                    self.assert_rejected(response, "influence_factor")
-
     def test_multiple_by_slices_too_many_queries(self):
         response = self.post("/multiple_by_slices", json={"query": ["q"] * 11})
 
@@ -133,15 +124,11 @@ class EnhancedSearchQueryBoundsTests(TestCase):
             ("nb_results", 0),
             ("relevance_factor", 1.5),
             ("relevance_factor", -0.5),
-            ("influence_factor", 11),
-            ("influence_factor", -1),
         ):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ValidationError):
                     EnhancedSearchQuery(query="q", **{field: value})
 
     def test_limits_are_inclusive(self):
-        qp = EnhancedSearchQuery(
-            query="q", nb_results=100, relevance_factor=1, influence_factor=10
-        )
+        qp = EnhancedSearchQuery(query="q", nb_results=100, relevance_factor=1)
         self.assertEqual(qp.nb_results, 100)

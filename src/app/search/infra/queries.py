@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, joinedload
 from welearn_database.data.enumeration import Step
 from welearn_database.data.models import (
     Category,
-    ContextDocument,
     Corpus,
     DocumentSlice,
     ErrorDataQuality,
@@ -18,7 +17,6 @@ from welearn_database.data.models import (
     WeLearnDocument,
 )
 
-from src.app.search.domain.models import ContextType
 from src.app.shared.domain.collections import CorpusRelation
 from src.app.shared.domain.constants import APP_NAME
 from src.app.shared.domain.documents import (
@@ -199,31 +197,6 @@ def batch_fetch_slices(
         slices_ids_map.setdefault(slice_.document_id, []).append(slice_.id)
         slice_ids.append(slice_.id)
     return slice_ids, slices_ids_map
-
-
-def get_subject(
-    subject: str, embedding_models_ids: list[UUID]
-) -> ContextDocument | None:
-    """
-    Get the subject meta document from the database.
-    Args:
-        embedding_models_ids: Database IDs of embeddings models used for vectorize documents
-        subject: The subject to get.
-
-    Returns: The subject meta document.
-
-    """
-    with session_maker() as session:
-        subject_meta_document: ContextDocument | None = (
-            session.query(ContextDocument)
-            .filter(
-                ContextDocument.context_type == ContextType.SUBJECT.value.lower(),
-                ContextDocument.title == subject,
-                ContextDocument.embedding_model_id.in_(embedding_models_ids),
-            )
-            .first()
-        )
-    return subject_meta_document
 
 
 def write_new_data_quality_error(

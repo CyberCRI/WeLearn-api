@@ -1,5 +1,5 @@
 import uuid
-from enum import StrEnum, auto
+from enum import StrEnum
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -134,16 +134,6 @@ class EnhancedSearchQuery(SDGFilter):
         le=100,
         description="Maximum number of results to return.",
     )
-    subject: str | None = Field(
-        default=None,
-        description="Optional subject used to flavor/re-rank semantic search.",
-    )
-    influence_factor: float = Field(
-        default=2,
-        ge=0,
-        le=10,
-        description="Subject influence factor for embedding flavoring.",
-    )
     relevance_factor: float = Field(
         default=1,
         ge=0,
@@ -158,12 +148,6 @@ class EnhancedSearchQuery(SDGFilter):
         default=None,
         description="Optional readability filter (range or score) applied during search.",
     )
-
-
-class ContextType(StrEnum):
-    INTRODUCTION = auto()
-    TARGET = auto()
-    SUBJECT = auto()
 
 
 class FilterDefinition(BaseModel):

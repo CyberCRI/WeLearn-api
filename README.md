@@ -245,7 +245,7 @@ Here’s an overview of the project directory structure:
 - **`src/app/router.py`**: Combines the routers of every feature under `/api/v1`.
 - **`src/app/core/`**: Configuration and app lifespan.
 - **`src/app/shared/`**: Code used by several features (domain models, database session, logging, security, middleware). It never imports from a feature.
-- **`src/app/<feature>/`**: One package per feature (`search`, `chat`, `tutor`, `user`, `metric`, `micro_learning`, `bibliography`, `data_collection`), split into:
+- **`src/app/<feature>/`**: One package per feature (`search`, `chat`, `tutor`, `user`, `metric`, `bibliography`, `data_collection`), split into:
   - **`api/`**: the FastAPI router
   - **`domain/`**: Pydantic models and enums
   - **`services/`**: business logic

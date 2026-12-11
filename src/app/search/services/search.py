@@ -9,7 +9,6 @@ import numpy as np
 import torch
 from fastapi import BackgroundTasks, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from numpy import ndarray
 from qdrant_client import AsyncQdrantClient
 from qdrant_client import models as qdrant_models
 from qdrant_client.http import exceptions as qdrant_exceptions
@@ -27,16 +26,13 @@ from src.app.search.infra.queries import (
     batch_fetch_sdgs,
     get_corpus_and_sub_corpus_repartition,
     get_documents_according_slice_ids,
-    get_subject,
     get_visible_corpora_sync,
 )
 from src.app.search.services.data_quality import DataQualityChecker
 from src.app.shared.domain.collections import Collection
 from src.app.shared.domain.documents import EnhancedDocumentSlice, FullContainer
 from src.app.shared.domain.exceptions import CollectionNotFoundError, ModelNotFoundError
-from src.app.shared.infra.queries import get_embeddings_model_id_according_name
 from src.app.shared.utils.decorators import log_time_and_error
-from src.app.shared.utils.embeddings import convert_embedding_bytes
 from src.app.shared.utils.logger import logger as logger_utils
 
 logger = logger_utils(__name__)
@@ -92,14 +88,6 @@ class SearchService:
         ]
         self.col_prefix = "collection_welearn_"
 
-    @staticmethod
-    def flavored_with_subject(
-        sdg_emb: ndarray, subject_emb: ndarray, discipline_factor: int | float = 2
-    ) -> ndarray:
-        embedding = sdg_emb + (discipline_factor * subject_emb)
-
-        return embedding
-
     @log_time_and_error
     async def get_collections(self) -> Tuple[str, ...]:
         collections = await self.client.get_collections()
@@ -135,29 +123,8 @@ class SearchService:
         return Collection(lang=lang, model=model, name=collection_name)
 
     @log_time_and_error
-    async def get_query_embed(
-        self,
-        model: str,
-        query: str,
-        subject_vector: np.ndarray | None = None,
-        subject_influence_factor: float = 1.0,
-    ) -> np.ndarray:
-        embedding = await self._embed_query(query, model)
-
-        # `if subject_vector:` would raise on an ndarray (ambiguous truth value)
-        if subject_vector is not None:
-            embedding = self.flavored_with_subject(
-                sdg_emb=embedding,
-                subject_emb=subject_vector,
-                discipline_factor=subject_influence_factor,
-            )
-
-            logger.debug(
-                "Adding subject vector influence_factor=%s",
-                subject_influence_factor,
-            )
-
-        return embedding
+    async def get_query_embed(self, model: str, query: str) -> np.ndarray:
+        return await self._embed_query(query, model)
 
     @classmethod
     @log_time_and_error
@@ -334,14 +301,9 @@ class SearchService:
             return []
 
         collection = await self.get_collection_by_language(lang="mul")
-        subject_vector = await run_in_threadpool(
-            get_subject_vector, qp.subject, collection.model
-        )
         embedding = await self.get_query_embed(
             model=collection.model,
             query=qp.query,
-            subject_vector=subject_vector,
-            subject_influence_factor=qp.influence_factor,
         )
 
         filter_content = [
@@ -568,32 +530,3 @@ def concatenate_same_doc_id_slices(
     )
 
     return new_results
-
-
-@log_time_and_error
-def get_subject_vector(subject: str | None, model_name: str) -> np.ndarray | None:
-    """
-    Get the subject vector from the database.
-    Args:
-        subject: The subject to get. If None, return None.
-
-    Returns: The subject vector as an ndarray, or None if not found. It must stay
-    an ndarray: `flavored_with_subject` scales it with `factor * vector`.
-
-    """
-    if not subject:
-        return None
-
-    emb_models = get_embeddings_model_id_according_name(model_name)
-    embedding_model_ids = [m.id for m in emb_models if m is not None]
-    if not embedding_model_ids:
-        return None
-
-    subject_from_db = get_subject(
-        subject=subject,
-        embedding_models_ids=embedding_model_ids,
-    )
-    if not subject_from_db:
-        return None
-
-    return convert_embedding_bytes(subject_from_db.embedding)

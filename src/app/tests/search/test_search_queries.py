@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from welearn_database.data.models import (
     Base,
     Category,
-    ContextDocument,
     Corpus,
     DbSchemaEnum,
     DocumentSlice,
@@ -23,7 +22,6 @@ from src.app.search.infra.queries import (
     get_corpus_and_sub_corpus_repartition,
     get_documents_according_slice_ids,
     get_nb_docs_sync,
-    get_subject,
 )
 
 QUERIES_SESSION_MAKER = "src.app.search.infra.queries.session_maker"
@@ -197,35 +195,3 @@ class SearchQueriesSqliteTests(unittest.TestCase):
 
     def test_get_documents_according_slice_ids_empty(self):
         self.assertEqual(get_documents_according_slice_ids([]), {})
-
-
-class GetSubjectTests(unittest.TestCase):
-    """get_subject relies on postgres-only column types (ARRAY, ENUM):
-    check the query it builds with a mocked session instead of sqlite."""
-
-    @patch(QUERIES_SESSION_MAKER)
-    def test_get_subject_returns_first_match(self, mocked_session_maker):
-        session = mocked_session_maker.return_value.__enter__.return_value
-        expected = ContextDocument(title="maths")
-        session.query.return_value.filter.return_value.first.return_value = expected
-        model_ids = [uuid4()]
-
-        result = get_subject(subject="maths", embedding_models_ids=model_ids)
-
-        self.assertIs(result, expected)
-        session.query.assert_called_once_with(ContextDocument)
-        filter_args = session.query.return_value.filter.call_args.args
-        self.assertEqual(len(filter_args), 3)
-        compiled = [
-            str(c.compile(compile_kwargs={"literal_binds": True}))
-            for c in filter_args[:2]
-        ]
-        self.assertIn("'subject'", compiled[0])
-        self.assertIn("'maths'", compiled[1])
-
-    @patch(QUERIES_SESSION_MAKER)
-    def test_get_subject_returns_none_when_not_found(self, mocked_session_maker):
-        session = mocked_session_maker.return_value.__enter__.return_value
-        session.query.return_value.filter.return_value.first.return_value = None
-
-        self.assertIsNone(get_subject(subject="none", embedding_models_ids=[uuid4()]))
