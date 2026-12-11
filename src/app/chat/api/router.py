@@ -1,4 +1,3 @@
-import uuid
 from typing import Annotated, cast
 from uuid import UUID
 
@@ -31,7 +30,7 @@ from src.app.chat.services.thread_access import (
 from src.app.data_collection.services.data_collection import get_data_collection_service
 from src.app.search.services.search import SearchService, get_search_service
 from src.app.shared.api.ai_generated import mark_ai_generated
-from src.app.shared.domain.exceptions import EmptyQueryError, bad_request
+from src.app.shared.domain.exceptions import EmptyQueryError
 from src.app.shared.domain.responses import ErrorResponse
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.dependencies import get_settings
@@ -99,9 +98,8 @@ def get_agent_params(
         ),
     ],
 ) -> models.AgentContext:
-    if not body.query or body.query == "":
-        e = EmptyQueryError()
-        bad_request(message=e.message, msg_code=e.msg_code)
+    if not body.query:
+        raise EmptyQueryError()
 
     return models.AgentContext(
         query=body.query,
@@ -268,9 +266,6 @@ async def agent_stream_response(
         body=body,
     )
 
-    if body.query is None:
-        raise EmptyQueryError()
-
     user_id = await resolve_caller_user_id(request)
     if body.thread_id:
         # checked before the response starts, so a 404 can still be sent
@@ -350,13 +345,7 @@ async def agent_response(
     quota: GuestQuota = Depends(guest_quota("chat")),
 ):
     session_id = extract_session_cookie(request)
-
-    thread_id = body.thread_id if body.thread_id else None
-
-    if not thread_id:
-        logger.info("No thread_id provided. Generating new thread_id.")
-        thread_id = uuid.uuid4()
-
+    thread_id = _resolve_thread_id(body.thread_id)
     trace_context = _build_agent_trace_context(
         endpoint="/api/v1/qna/chat/agent",
         session_id=session_id,
@@ -364,46 +353,32 @@ async def agent_response(
         body=body,
     )
 
-    if body.query is None:
-        raise EmptyQueryError()
-
     user_id = await resolve_caller_user_id(request)
+    async with await psycopg.AsyncConnection[DictRow].connect(
+        DB_URI,
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=ASYNC_DICT_ROW_FACTORY,
+    ) as conn:
+        await conn.execute("SET SEARCH_PATH to agent_related")
+        await conn.commit()
 
-    if thread_id:
-        async with await psycopg.AsyncConnection[DictRow].connect(
-            DB_URI,
-            autocommit=True,
-            prepare_threshold=0,
-            row_factory=ASYNC_DICT_ROW_FACTORY,
-        ) as conn:
-            await conn.execute("SET SEARCH_PATH to agent_related")
-            await conn.commit()
+        memory = AsyncPostgresSaver(conn)
+        if body.thread_id:
+            await ensure_thread_access(memory, thread_id, user_id)
 
-            memory = AsyncPostgresSaver(conn)
-            if body.thread_id:
-                await ensure_thread_access(memory, thread_id, user_id)
-
-            async with quota.spend():
-                await record_chat_message(thread_id, user_id, body.query)
-                res = await chatfactory.agent_message(
-                    query=body.query,
-                    memory=memory,
-                    thread_id=thread_id,
-                    corpora=body.corpora,
-                    sdg_filter=body.sdg_filter,
-                    sp=sp,
-                    background_tasks=background_tasks,
-                    trace_context=trace_context,
-                    owner_user_id=user_id,
-                )
-    else:
         async with quota.spend():
+            await record_chat_message(thread_id, user_id, body.query)
             res = await chatfactory.agent_message(
                 query=body.query,
+                memory=memory,
+                thread_id=thread_id,
                 corpora=body.corpora,
                 sdg_filter=body.sdg_filter,
                 sp=sp,
+                background_tasks=background_tasks,
                 trace_context=trace_context,
+                owner_user_id=user_id,
             )
 
     # the answer's citations were checked by the agent (_ValidateCitations)

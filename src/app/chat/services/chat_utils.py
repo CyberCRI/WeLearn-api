@@ -44,10 +44,6 @@ def _update_agent_stream_state(
         docs = chunk["docs"]
     elif status == "streaming":
         final_content += cast(str, chunk.get("content", ""))
-    elif status == "stop":
-        stop_content = cast(str, chunk.get("content", ""))
-        if stop_content:
-            final_content = stop_content
 
     return final_content, docs
 
@@ -213,8 +209,6 @@ async def _stream_agent_response(
             final_content, docs = _update_agent_stream_state(chunk, final_content, docs)
             if chunk.get("status") == "streaming" and chunk.get("content"):
                 has_streamed_content = True
-            if chunk.get("status") == "stop":
-                continue
             try:
                 yield _format_sse_event(_serialize_agent_stream_chunk(chunk))
             except Exception as e:

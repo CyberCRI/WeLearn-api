@@ -32,14 +32,6 @@ class TestChatUtils(unittest.TestCase):
         self.assertEqual(final_content, "old new token")
         self.assertEqual(docs, "docs")
 
-    def test_update_agent_stream_state_stop(self):
-        chunk = {"status": "stop", "content": "final answer"}
-        final_content, docs = chat_utils._update_agent_stream_state(
-            chunk, "old", "docs"
-        )
-        self.assertEqual(final_content, "final answer")
-        self.assertEqual(docs, "docs")
-
     def test_update_agent_stream_state_default(self):
         chunk = {"status": "other"}
         final_content, docs = chat_utils._update_agent_stream_state(
@@ -84,7 +76,7 @@ class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
     ):
         async def fake_agent_stream():
             yield {"status": "processing", "docs": [{"id": "fresh-doc"}]}
-            yield {"status": "stop", "content": "answer"}
+            yield {"status": "streaming", "content": "answer"}
 
         chatfactory = mock.Mock()
         chatfactory.agent_message = mock.AsyncMock(return_value=fake_agent_stream())
@@ -112,7 +104,7 @@ class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
         self, mock_connect, mock_saver
     ):
         async def fake_agent_stream():
-            yield {"status": "stop", "content": "answer reusing prior docs"}
+            yield {"status": "streaming", "content": "answer reusing prior docs"}
 
         chatfactory = mock.Mock()
         chatfactory.agent_message = mock.AsyncMock(return_value=fake_agent_stream())
@@ -144,7 +136,6 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
         async def fake_stream(**kwargs):
             yield {"status": "streaming", "content": "partial answer"}
             yield {"status": "docs_final", "docs": [{"id": "fallback-doc"}]}
-            yield {"status": "stop", "content": "partial answer"}
 
         data_collection = mock.Mock()
         data_collection.register_chat_data = mock.AsyncMock(
@@ -212,7 +203,6 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             yield {"status": "processing", "docs": docs}
             yield {"status": "streaming", "content": "Clean water "}
             yield {"status": "streaming", "content": "matters [Doc 1]."}
-            yield {"status": "stop", "content": ""}
 
         payload, data_collection = await self._final_event(fake_stream)
 
@@ -234,7 +224,6 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
                 "status": "streaming",
                 "content": "Invented [[Doc 1]](https://fake.example/x).",
             }
-            yield {"status": "stop", "content": ""}
 
         payload, data_collection = await self._final_event(fake_stream)
 
@@ -247,25 +236,12 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
     async def test_final_event_omits_final_content_when_nothing_to_linkify(self):
         async def fake_stream(**kwargs):
             yield {"status": "streaming", "content": "No citation here."}
-            yield {"status": "stop", "content": ""}
 
         payload, _ = await self._final_event(fake_stream)
 
         self.assertEqual(payload["content"], "")
         self.assertNotIn("final_content", payload)
         self.assertEqual(payload["citations_removed"], 0)
-
-    async def test_final_event_sends_linkified_content_when_nothing_streamed(self):
-        docs = [{"document_url": "https://example.org/doc1"}]
-
-        async def fake_stream(**kwargs):
-            yield {"status": "processing", "docs": docs}
-            yield {"status": "stop", "content": "See [Doc 1]."}
-
-        payload, _ = await self._final_event(fake_stream)
-
-        self.assertEqual(payload["content"], "See [[Doc 1]](https://example.org/doc1).")
-        self.assertNotIn("final_content", payload)
 
     async def test_stream_error_emits_error_event_and_skips_registration(self):
         async def failing_stream(**kwargs):
