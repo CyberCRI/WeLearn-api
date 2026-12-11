@@ -113,3 +113,32 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
         result = middleware._with_reminder(messages)
 
         self.assertEqual(result[-1].content, "hi")
+
+    async def test_history_returns_block_list_content_as_text(self):
+        state = mock.Mock(
+            values={
+                "messages": [
+                    HumanMessage(content="hello"),
+                    AIMessage(
+                        content=[
+                            {"type": "text", "text": "Hi, "},
+                            {"type": "text", "text": "how can I help?"},
+                        ]
+                    ),
+                ]
+            }
+        )
+        agent = mock.Mock(aget_state=mock.AsyncMock(return_value=state))
+
+        with mock.patch.object(
+            self.chat, "_create_agent", mock.AsyncMock(return_value=agent)
+        ):
+            history = await self.chat.agent_get_history(mock.Mock(), mock.Mock())
+
+        self.assertEqual(
+            history,
+            [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "Hi, how can I help?"},
+            ],
+        )
