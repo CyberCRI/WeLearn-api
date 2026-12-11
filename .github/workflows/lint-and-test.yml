@@ -35,7 +35,7 @@ jobs:
           pip install --no-cache-dir "poetry==${POETRY_VERSION}"
           poetry install --with dev --without metrics --no-root
 
-      # the same checks as the pre-push hook: lint-check-poetry + test-poetry (BAML
-      # generation, coverage gate)
+      # the same checks as the pre-push hook: lint-check-poetry + test-poetry (coverage
+      # gate)
       - name: Lint and tests
         run: make ci-poetry
