@@ -390,6 +390,12 @@
       },
       "AgentResponse": {
         "properties": {
+          "citations_removed": {
+            "default": 0,
+            "description": "Citations taken out of the answer because they pointed to no document the model was given.",
+            "title": "Citations Removed",
+            "type": "integer"
+          },
           "content": {
             "anyOf": [
               {
@@ -675,6 +681,34 @@
           "bookmarks"
         ],
         "title": "BookmarksResponse",
+        "type": "object"
+      },
+      "ChatHistoryMessage": {
+        "properties": {
+          "citations_removed": {
+            "default": 0,
+            "description": "Citations taken out of this answer because they pointed to no document the model was given.",
+            "title": "Citations Removed",
+            "type": "integer"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatHistoryMessage",
         "type": "object"
       },
       "ChatThreadDeletedResponse": {
@@ -4584,26 +4618,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "items": {
-                            "additionalProperties": {
-                              "type": "string"
-                            },
-                            "type": "object"
-                          },
-                          "type": "array"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "type": "object"
+                    "$ref": "#/components/schemas/ChatHistoryMessage"
                   },
                   "title": "Response Qna-Get Chat History",
                   "type": "array"

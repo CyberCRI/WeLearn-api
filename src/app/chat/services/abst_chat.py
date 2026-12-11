@@ -27,15 +27,26 @@ from langchain.agents.middleware import (  # type: ignore
 )
 from langchain.agents.middleware.types import AgentMiddleware  # type: ignore
 from langchain.messages import HumanMessage  # type: ignore
-from langchain_core.messages import BaseMessage, RemoveMessage  # type: ignore
+from langchain_core.messages import (  # type: ignore
+    AIMessage,
+    BaseMessage,
+    RemoveMessage,
+)
 from langchain_core.messages.utils import count_tokens_approximately  # type: ignore
 from langchain_core.runnables import RunnableConfig  # type: ignore
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # type: ignore
 from langgraph.graph.message import REMOVE_ALL_MESSAGES  # type: ignore
 
+from src.app.chat.domain.models import ChatHistoryMessage
 from src.app.chat.services import prompts
 from src.app.chat.services.agent import get_resources_about_sustainability
-from src.app.chat.services.helpers import latest_tool_docs
+from src.app.chat.services.helpers import (
+    CITATIONS_REMOVED_KEY,
+    citations_removed,
+    latest_tool_docs,
+    message_text,
+    validate_citations,
+)
 from src.app.chat.services.thread_access import OWNER_METADATA_KEY
 from src.app.search.services.search import SearchService
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI as ChatMistralAI
@@ -98,6 +109,59 @@ class _ReinforceHardConstraints(AgentMiddleware):
         return messages
 
 
+class _ValidateCitations(AgentMiddleware):
+    """Keeps only the citations of the answer that point to a document the
+    model was given (`validate_citations`), in the stored conversation itself.
+
+    Runs after the model's final answer of a turn (no tool call) and replaces
+    the turn's answers, same message ids, with their checked text: the history
+    and the model's next turns see what the user was shown. The number of
+    citations removed goes in the message's `response_metadata`.
+    """
+
+    def after_model(self, state, runtime):  # noqa: ANN001, ARG002
+        messages = state["messages"]
+        if not messages:
+            return None
+        last = messages[-1]
+        if not isinstance(last, AIMessage) or last.tool_calls:
+            return None
+
+        docs = latest_tool_docs(messages)
+        checked = []
+        for message in reversed(messages):
+            if isinstance(message, HumanMessage):
+                break
+            if not isinstance(message, AIMessage):
+                continue
+            text = message_text(message.content)
+            validation = validate_citations(text, docs)
+            if validation.text == text:
+                continue
+            checked.append(
+                message.model_copy(
+                    update={
+                        "content": validation.text,
+                        "response_metadata": {
+                            **message.response_metadata,
+                            CITATIONS_REMOVED_KEY: validation.removed,
+                        },
+                    }
+                )
+            )
+        if not checked:
+            return None
+        logger.info(
+            "Citations checked messages_changed=%s citations_removed=%s",
+            len(checked),
+            sum(m.response_metadata[CITATIONS_REMOVED_KEY] for m in checked),
+        )
+        return {"messages": checked}
+
+    async def aafter_model(self, state, runtime):  # noqa: ANN001
+        return self.after_model(state, runtime)
+
+
 class _AgentInputState(TypedDict):
     messages: list[BaseMessage]
 
@@ -157,9 +221,7 @@ class AbstractChat(ABC):
                         "step": "fetching_resources",
                     }
                 else:
-                    content = self._extract_text_from_message_content(
-                        getattr(last_message, "content", "")
-                    )
+                    content = message_text(getattr(last_message, "content", ""))
                     if content:
                         yield {
                             "status": "streaming",
@@ -201,32 +263,13 @@ class AbstractChat(ABC):
             }
             return None
 
-        content = self._extract_text_from_message_content(
-            getattr(message, "content", "")
-        )
+        content = message_text(getattr(message, "content", ""))
         if content:
             yield {
                 "status": "streaming",
                 "step": "generating_answer",
                 "content": content,
             }
-
-    def _extract_text_from_message_content(self, content: Any) -> str:
-        if isinstance(content, str):
-            return content
-
-        if isinstance(content, list):
-            text_parts: list[str] = []
-            for item in content:
-                if isinstance(item, str):
-                    text_parts.append(item)
-                elif isinstance(item, dict):
-                    text = item.get("text")
-                    if isinstance(text, str):
-                        text_parts.append(text)
-            return "".join(text_parts)
-
-        return ""
 
     async def _create_agent(
         self,
@@ -264,6 +307,7 @@ class AbstractChat(ABC):
                     trigger=("tokens", 32000),
                 ),
                 _ReinforceHardConstraints(),
+                _ValidateCitations(),
             ],
             checkpointer=memory,
             system_prompt=prompts.AGENT_SYSTEM_PROMPT,
@@ -355,7 +399,7 @@ class AbstractChat(ABC):
         self,
         thread_id: uuid.UUID,
         memory: AsyncPostgresSaver,
-    ) -> list[dict[str, str]]:
+    ) -> list[ChatHistoryMessage]:
         agent = await self._create_agent(memory=memory)
         config = RunnableConfig(configurable={"thread_id": thread_id})
 
@@ -363,12 +407,13 @@ class AbstractChat(ABC):
         messages = state.values.get("messages", [])
 
         return [
-            {
-                "role": "user" if m.type == "human" else "assistant",
+            ChatHistoryMessage(
+                role="user" if m.type == "human" else "assistant",
                 # a model can answer with a list of content blocks; the history
                 # returns plain text
-                "content": self._extract_text_from_message_content(m.content),
-            }
+                content=message_text(m.content),
+                citations_removed=citations_removed(m),
+            )
             for m in messages
             if m.type in ("human", "ai")
         ]

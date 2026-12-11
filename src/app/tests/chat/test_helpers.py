@@ -3,9 +3,11 @@ from unittest import TestCase
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.app.chat.services.helpers import (
+    citations_removed,
     latest_tool_docs,
-    linkify_missing_citations,
+    message_text,
     stringify_docs_content,
+    validate_citations,
 )
 from src.app.shared.domain.documents import (
     EnhancedDocumentSlice,
@@ -82,65 +84,176 @@ class ChatHelpersTests(TestCase):
             ),
         )
 
-    def test_linkify_missing_citations_wraps_bare_marker(self):
-        docs = [self._make_doc("https://example.org/1")]
-        text = "Sustainability matters [Doc 1]."
-        expected = "Sustainability matters [[Doc 1]](https://example.org/1)."
-        self.assertEqual(linkify_missing_citations(text, docs), expected)
+    def _docs(self, *urls: str) -> list[EnhancedDocumentSlice]:
+        return [self._make_doc(url) for url in urls]
 
-    def test_linkify_missing_citations_leaves_existing_double_bracket_link_untouched(
-        self,
-    ):
-        docs = [self._make_doc("https://example.org/1")]
+    def _check(self, text: str, docs) -> tuple[str, int]:  # noqa: ANN001
+        validation = validate_citations(text, docs)
+        return validation.text, validation.removed
+
+    def test_validate_links_a_bare_marker(self):
+        docs = self._docs("https://example.org/1")
+        for text in ("See [Doc 1].", "See [[Doc 1]]."):
+            self.assertEqual(
+                self._check(text, docs), ("See [[Doc 1]](https://example.org/1).", 0)
+            )
+
+    def test_validate_keeps_a_valid_citation_unchanged(self):
+        docs = self._docs("https://example.org/1")
         text = "Already linked [[Doc 1]](https://example.org/1)."
-        self.assertEqual(linkify_missing_citations(text, docs), text)
+        self.assertEqual(self._check(text, docs), (text, 0))
 
-    def test_linkify_missing_citations_leaves_existing_markdown_link_untouched(self):
-        docs = [self._make_doc("https://example.org/1")]
-        text = "Already linked [Doc 1](https://example.org/1)."
-        self.assertEqual(linkify_missing_citations(text, docs), text)
-
-    def test_linkify_missing_citations_leaves_existing_html_link_untouched(self):
-        docs = [self._make_doc("https://example.org/1")]
-        text = 'Already linked <a href="https://example.org/1" target="_blank">[Doc 1]</a>.'
-        self.assertEqual(linkify_missing_citations(text, docs), text)
-
-    def test_linkify_missing_citations_mixed_bare_and_linked(self):
-        docs = [
-            self._make_doc("https://example.org/1"),
-            self._make_doc("https://example.org/2"),
-        ]
-        text = "See [[Doc 1]](https://example.org/1) and also [Doc 2]."
-        expected = (
-            "See [[Doc 1]](https://example.org/1) "
-            "and also [[Doc 2]](https://example.org/2)."
+    def test_validate_writes_every_valid_form_as_a_double_bracket_link(self):
+        docs = self._docs("https://example.org/1")
+        expected = ("Linked [[Doc 1]](https://example.org/1).", 0)
+        self.assertEqual(
+            self._check("Linked [Doc 1](https://example.org/1).", docs), expected
         )
-        self.assertEqual(linkify_missing_citations(text, docs), expected)
+        self.assertEqual(
+            self._check(
+                'Linked <a href="https://example.org/1" target="_blank">[Doc 1]</a>.',
+                docs,
+            ),
+            expected,
+        )
 
-    def test_linkify_missing_citations_out_of_range_untouched(self):
-        docs = [self._make_doc("https://example.org/1")]
-        text = "See [Doc 9] for more."
-        self.assertEqual(linkify_missing_citations(text, docs), text)
+    def test_validate_removes_a_url_that_is_not_a_retrieved_document(self):
+        docs = self._docs("https://example.org/1")
+        text = "Invented [[Doc 1]](https://invented.example/report)."
+        self.assertEqual(self._check(text, docs), ("Invented.", 1))
 
-    def test_linkify_missing_citations_combined_marker_untouched(self):
+    def test_validate_renumbers_a_retrieved_url_cited_under_the_wrong_number(self):
+        docs = self._docs("https://example.org/1", "https://example.org/2")
+        self.assertEqual(
+            self._check("See [[Doc 1]](https://example.org/2).", docs),
+            ("See [[Doc 2]](https://example.org/2).", 0),
+        )
+        self.assertEqual(
+            self._check("See [[Doc 9]](https://example.org/1).", docs),
+            ("See [[Doc 1]](https://example.org/1).", 0),
+        )
+
+    def test_validate_removes_numbers_beyond_the_documents_the_model_saw(self):
+        docs = self._docs(*[f"https://example.org/{i}" for i in range(1, 10)])
+        text, removed = self._check("A [Doc 7]. B [Doc 8]. C [Doc 12].", docs)
+        self.assertEqual(text, "A [[Doc 7]](https://example.org/7). B. C.")
+        self.assertEqual(removed, 2)
+
+    def test_validate_removes_every_citation_without_documents(self):
+        for docs in (None, []):
+            self.assertEqual(
+                self._check("CCS works [[Doc 1]](https://iea.example/r).", docs),
+                ("CCS works.", 1),
+            )
+
+    def test_validate_removes_a_citation_of_a_document_without_url(self):
+        self.assertEqual(
+            self._check("See [Doc 1].", [{"document_url": ""}]), ("See.", 1)
+        )
+
+    def test_validate_accepts_the_same_work_under_another_spelling(self):
+        docs = self._docs("https://www.example.org/report")
+        for cited in (
+            "http://example.org/report/",
+            "https://WWW.EXAMPLE.ORG/report#part",
+            "https://example.org/%72eport",
+        ):
+            self.assertEqual(
+                self._check(f"See [[Doc 1]]({cited}).", docs),
+                ("See [[Doc 1]](https://www.example.org/report).", 0),
+            )
+
+    def test_validate_accepts_the_same_doi(self):
         docs = [
-            self._make_doc("https://example.org/1"),
-            self._make_doc("https://example.org/2"),
-            self._make_doc("https://example.org/3"),
+            {"document_url": "https://doi.org/10.1234/abc"},
+            {
+                "document_url": "https://openalex.org/W1",
+                "document_details": {"doi": "https://doi.org/10.5678/XYZ"},
+            },
         ]
-        text = "See [Docs 3 et 5] for more."
-        self.assertEqual(linkify_missing_citations(text, docs), text)
+        text = (
+            "A [[Doc 1]](https://dx.doi.org/10.1234/ABC). "
+            "B [[Doc 2]](https://publisher.example/10.5678/xyz)."
+        )
+        self.assertEqual(
+            self._check(text, docs),
+            (
+                "A [[Doc 1]](https://doi.org/10.1234/abc). "
+                "B [[Doc 2]](https://openalex.org/W1).",
+                0,
+            ),
+        )
 
-    def test_linkify_missing_citations_empty_docs_or_text(self):
-        docs = [self._make_doc("https://example.org/1")]
-        self.assertEqual(linkify_missing_citations("", docs), "")
-        self.assertEqual(linkify_missing_citations("[Doc 1]", []), "[Doc 1]")
+    def test_validate_removes_a_run_of_invalid_citations_and_its_brackets(self):
+        docs = self._docs("https://example.org/1")
+        cases = {
+            "X [Doc 8], [Doc 9] et [Doc 10].": ("X.", 3),
+            "X (source : [Doc 9]).": ("X.", 1),
+            "X (see [Doc 8] and [Doc 9]) and Y.": ("X and Y.", 2),
+            "- [Doc 9] point": ("- point", 1),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(self._check(text, docs), expected, text)
 
-    def test_linkify_missing_citations_dict_payload_fallback(self):
-        docs = [{"document_url": "https://example.org/1"}]
-        text = "See [Doc 1] for more."
-        expected = "See [[Doc 1]](https://example.org/1) for more."
-        self.assertEqual(linkify_missing_citations(text, docs), expected)
+    def test_validate_keeps_the_valid_citations_of_a_run(self):
+        docs = self._docs("https://example.org/1", "https://example.org/2")
+        self.assertEqual(
+            self._check("X [Doc 1], [Doc 2].", docs),
+            (
+                "X [[Doc 1]](https://example.org/1), [[Doc 2]](https://example.org/2).",
+                0,
+            ),
+        )
+        self.assertEqual(
+            self._check("X ([Doc 9], [Doc 1]).", docs),
+            ("X ([[Doc 1]](https://example.org/1)).", 1),
+        )
+
+    def test_validate_leaves_ordinary_links_and_combined_markers_alone(self):
+        docs = self._docs("https://example.org/1")
+        for text in (
+            "Read [the report](https://other.example/r) and [Docs 3 et 5].",
+            "See [Paris](https://en.wikipedia.org/wiki/Paris_(France)).",
+        ):
+            self.assertEqual(self._check(text, docs), (text, 0))
+
+    def test_validate_reads_a_url_with_parentheses(self):
+        docs = self._docs("https://en.wikipedia.org/wiki/Paris_(France)")
+        text = "See [[Doc 1]](https://en.wikipedia.org/wiki/Paris_(France))."
+        self.assertEqual(self._check(text, docs), (text, 0))
+
+    def test_validate_is_idempotent(self):
+        docs = self._docs("https://example.org/1")
+        once, _ = self._check("A [Doc 1]. B [[Doc 2]](https://x.example).", docs)
+        self.assertEqual(self._check(once, docs), (once, 0))
+
+    def test_validate_accepts_every_document_shape(self):
+        expected = ("See [[Doc 1]](https://example.org/1).", 0)
+        for doc in (
+            {"document_url": "https://example.org/1"},
+            {"score": 0.5, "payload": {"document_url": "https://example.org/1"}},
+            self._make_doc("https://example.org/1"),
+        ):
+            self.assertEqual(self._check("See [Doc 1].", [doc]), expected)
+
+    def test_validate_empty_text(self):
+        self.assertEqual(self._check("", self._docs("https://example.org/1")), ("", 0))
+
+    def test_message_text_joins_content_blocks(self):
+        self.assertEqual(message_text("plain"), "plain")
+        self.assertEqual(
+            message_text([{"type": "text", "text": "a"}, "b", {"type": "image"}]), "ab"
+        )
+        self.assertEqual(message_text(None), "")
+
+    def test_citations_removed_reads_the_answer_metadata(self):
+        self.assertEqual(citations_removed(AIMessage(content="x")), 0)
+        self.assertEqual(
+            citations_removed(
+                AIMessage(content="x", response_metadata={"citations_removed": 2})
+            ),
+            2,
+        )
 
     def test_latest_tool_docs_returns_most_recent_call_only(self):
         earlier_docs = [self._make_doc("https://example.org/earlier")]
