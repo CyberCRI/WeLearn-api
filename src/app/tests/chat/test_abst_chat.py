@@ -93,13 +93,37 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
     @mock.patch("src.app.chat.services.abst_chat.ChatMistralAI")
     @mock.patch("src.app.chat.services.abst_chat.get_settings")
     @mock.patch("src.app.chat.services.abst_chat.create_agent")
+    async def test_create_agent_builds_the_graph_once_and_binds_each_memory(
+        self, mock_create_agent, *mocks
+    ):
+        graph = mock_create_agent.return_value
+        first, second = mock.Mock(), mock.Mock()
+
+        bound_first = await self.chat._create_agent(memory=first)
+        bound_second = await self.chat._create_agent(memory=second)
+
+        mock_create_agent.assert_called_once()
+        self.assertNotIn("checkpointer", mock_create_agent.call_args.kwargs)
+        self.assertEqual(
+            graph.copy.call_args_list,
+            [
+                mock.call(update={"checkpointer": first}),
+                mock.call(update={"checkpointer": second}),
+            ],
+        )
+        self.assertIs(bound_first, graph.copy.return_value)
+        self.assertIs(bound_second, graph.copy.return_value)
+
+    @mock.patch("src.app.chat.services.abst_chat.ChatMistralAI")
+    @mock.patch("src.app.chat.services.abst_chat.get_settings")
+    @mock.patch("src.app.chat.services.abst_chat.create_agent")
     async def test_create_agent_adds_middleware_in_order(
         self, mock_create_agent, mock_get_settings, mock_chat_mistral_ai
     ):
         mocked_model = mock.Mock()
         mocked_model._llm_type = "mistral-chat"  # noqa: SLF001
         mock_chat_mistral_ai.return_value = mocked_model
-        mock_create_agent.return_value = object()
+        mock_create_agent.return_value = mock.Mock()
 
         await self.chat._create_agent()
 

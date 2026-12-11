@@ -229,9 +229,13 @@ class AbstractChat(ABC):
         self,
         memory: AsyncPostgresSaver | None = None,
     ):
-        if self.agent_executor:
-            return self.agent_executor
+        """The agent graph, built once per service, bound to this request's
+        checkpointer (`memory`)."""
+        if self.agent_executor is None:
+            self.agent_executor = self._build_agent()
+        return self.agent_executor.copy(update={"checkpointer": memory})
 
+    def _build_agent(self):
         settings = get_settings()
         agent_model = ChatMistralAI(
             model_name=settings.MISTRAL_LLM_MODEL_NAME,
@@ -239,7 +243,7 @@ class AbstractChat(ABC):
             timeout=settings.CHAT_LLM_TIMEOUT_SECONDS,
         )
 
-        self.agent_executor = create_agent(
+        return create_agent(
             model=agent_model,
             tools=[
                 get_resources_about_sustainability,
@@ -264,10 +268,8 @@ class AbstractChat(ABC):
                 _ReinforceHardConstraints(),
                 _ValidateCitations(),
             ],
-            checkpointer=memory,
             system_prompt=prompts.AGENT_SYSTEM_PROMPT,
         )
-        return self.agent_executor
 
     async def agent_message(
         self,
@@ -391,5 +393,9 @@ class AbstractChat(ABC):
         return latest_tool_docs(state.values.get("messages", []))
 
 
+# one service per process: its agent graph is built once, not on every request
+_chat_service = AbstractChat()
+
+
 async def get_chat_service() -> AbstractChat:
-    return AbstractChat()
+    return _chat_service

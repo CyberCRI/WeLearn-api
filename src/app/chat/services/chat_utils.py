@@ -3,11 +3,9 @@ import uuid
 from typing import Any, AsyncGenerator, Awaitable, Callable, cast
 from uuid import UUID
 
-import psycopg
 from fastapi import BackgroundTasks
 from fastapi.encoders import jsonable_encoder
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import AsyncRowFactory, DictRow
 
 from src.app.chat.domain import models
 from src.app.chat.services.helpers import validate_citations
@@ -62,8 +60,7 @@ def _serialize_agent_stream_chunk(chunk: dict[str, Any]) -> str:
 
 async def _stream_agent_with_memory(
     *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
+    memory: AsyncPostgresSaver,
     chatfactory: Any,
     body: models.AgentContext,
     sp: SearchService,
@@ -72,40 +69,30 @@ async def _stream_agent_with_memory(
     trace_context: models.TraceContext | None = None,
     owner_user_id: UUID | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
-    async with await psycopg.AsyncConnection[DictRow].connect(
-        db_uri,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=async_dict_row_factory,
-    ) as conn:
-        await conn.execute("SET SEARCH_PATH to agent_related")
-        await conn.commit()
+    stream = await chatfactory.agent_message(
+        query=body.query,
+        memory=memory,
+        thread_id=thread_id,
+        corpora=body.corpora,
+        sdg_filter=body.sdg_filter,
+        sp=sp,
+        background_tasks=background_tasks,
+        streamed_ans=True,
+        trace_context=trace_context,
+        owner_user_id=owner_user_id,
+    )
 
-        memory = AsyncPostgresSaver(conn)
-        stream = await chatfactory.agent_message(
-            query=body.query,
-            memory=memory,
-            thread_id=thread_id,
-            corpora=body.corpora,
-            sdg_filter=body.sdg_filter,
-            sp=sp,
-            background_tasks=background_tasks,
-            streamed_ans=True,
-            trace_context=trace_context,
-            owner_user_id=owner_user_id,
-        )
+    docs_found = False
+    async for chunk in stream:
+        if chunk.get("status") == "processing" and chunk.get("docs"):
+            docs_found = True
+        yield chunk
 
-        docs_found = False
-        async for chunk in stream:
-            if chunk.get("status") == "processing" and chunk.get("docs"):
-                docs_found = True
-            yield chunk
-
-        if not docs_found:
-            # No tool call this turn — fall back to the last known results
-            # instead of leaving the client with no docs at all.
-            docs = await chatfactory.agent_get_latest_docs(thread_id, memory)
-            yield {"status": "docs_final", "docs": docs}
+    if not docs_found:
+        # No tool call this turn — fall back to the last known results
+        # instead of leaving the client with no docs at all.
+        docs = await chatfactory.agent_get_latest_docs(thread_id, memory)
+        yield {"status": "docs_final", "docs": docs}
 
 
 def _build_final_stream_payload(
@@ -168,8 +155,7 @@ async def _register_stream_chat_data(
 
 async def _stream_agent_response(
     *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
+    memory: AsyncPostgresSaver,
     body: models.AgentContext,
     chatfactory: Any,
     sp: SearchService,
@@ -190,8 +176,7 @@ async def _stream_agent_response(
     has_streamed_content = False
 
     stream = _stream_agent_with_memory(
-        db_uri=db_uri,
-        async_dict_row_factory=async_dict_row_factory,
+        memory=memory,
         chatfactory=chatfactory,
         body=body,
         sp=sp,

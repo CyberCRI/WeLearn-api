@@ -14,16 +14,14 @@ Each message of a known user also records the thread in user_related.thread
 that list has no row until its next message.
 """
 
-from contextlib import asynccontextmanager
-from typing import AsyncIterator, Optional
+from typing import Optional
 from uuid import UUID
 
-import psycopg
 from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import AsyncRowFactory, DictRow
 
+from src.app.chat.infra.agent_memory import agent_memory
 from src.app.chat.infra.queries import (
     chat_title,
     delete_chat_thread_sync,
@@ -125,46 +123,14 @@ async def ensure_thread_owner(
         raise ThreadNotFoundError()
 
 
-@asynccontextmanager
-async def _agent_memory(
-    db_uri: str, async_dict_row_factory: AsyncRowFactory[DictRow]
-) -> AsyncIterator[AsyncPostgresSaver]:
-    """A checkpointer on its own connection to the `agent_related` schema."""
-    async with await psycopg.AsyncConnection[DictRow].connect(
-        db_uri,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=async_dict_row_factory,
-    ) as conn:
-        await conn.execute("SET SEARCH_PATH to agent_related")
-        yield AsyncPostgresSaver(conn)
-
-
-@asynccontextmanager
 async def accessible_thread_memory(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    thread_id: UUID,
-    user_id: Optional[UUID],
-) -> AsyncIterator[AsyncPostgresSaver]:
-    """A checkpointer for a thread the caller may use (ThreadNotFoundError otherwise), on
-    its own connection."""
-    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        await ensure_thread_access(memory, thread_id, user_id)
-        yield memory
-
-
-async def check_thread_access(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    thread_id: UUID,
-    user_id: Optional[UUID],
-) -> None:
-    """`ensure_thread_access` on its own connection, for callers without one."""
-    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        await ensure_thread_access(memory, thread_id, user_id)
+    *, thread_id: UUID, user_id: Optional[UUID]
+) -> AsyncPostgresSaver:
+    """A checkpointer for a thread the caller may use (ThreadNotFoundError
+    otherwise)."""
+    memory = agent_memory()
+    await ensure_thread_access(memory, thread_id, user_id)
+    return memory
 
 
 async def record_chat_message(
@@ -189,12 +155,7 @@ async def record_chat_message(
         )
 
 
-async def find_latest_thread(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    user_id: UUID,
-) -> Optional[UUID]:
+async def find_latest_thread(*, user_id: UUID) -> Optional[UUID]:
     """
     The user's most recently used thread, or None when the user has none.
 
@@ -209,17 +170,10 @@ async def find_latest_thread(
         latest = None
     if latest is not None:
         return latest
-    return await _find_latest_checkpoint_thread(
-        db_uri=db_uri, async_dict_row_factory=async_dict_row_factory, user_id=user_id
-    )
+    return await _find_latest_checkpoint_thread(user_id)
 
 
-async def _find_latest_checkpoint_thread(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    user_id: UUID,
-) -> Optional[UUID]:
+async def _find_latest_checkpoint_thread(user_id: UUID) -> Optional[UUID]:
     """
     The thread of the user's most recent checkpoint. LangGraph orders
     checkpoints by checkpoint_id DESC, a time-ordered uuid6, so the first one
@@ -228,27 +182,20 @@ async def _find_latest_checkpoint_thread(
     # ponytail: jsonb `@>` scan of agent_related.checkpoints without an index,
     # acceptable because it runs once per login, and only for a user with no
     # listed chat.
-    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        # consumed to the end (one row at most): leaving `alist` early would keep
-        # its cursor and the saver lock open until the generator is collected
-        latest = [
-            checkpoint
-            async for checkpoint in memory.alist(
-                None, filter={OWNER_METADATA_KEY: str(user_id)}, limit=1
-            )
-        ]
+    # consumed to the end (one row at most): leaving `alist` early would keep
+    # its cursor and the saver lock open until the generator is collected
+    latest = [
+        checkpoint
+        async for checkpoint in agent_memory().alist(
+            None, filter={OWNER_METADATA_KEY: str(user_id)}, limit=1
+        )
+    ]
     if not latest:
         return None
     return UUID(latest[0].config["configurable"]["thread_id"])
 
 
-async def delete_owned_thread(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    thread_id: UUID,
-    user_id: Optional[UUID],
-) -> None:
+async def delete_owned_thread(*, thread_id: UUID, user_id: Optional[UUID]) -> None:
     """
     Delete the thread's checkpoints, blobs and writes, after checking that the
     caller owns it (ThreadNotFoundError otherwise), then its row in the list.
@@ -259,29 +206,22 @@ async def delete_owned_thread(
     a first message that failed before any) loses its row alone, so it can
     always be removed from the list.
     """
-    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        try:
-            await ensure_thread_owner(memory, thread_id, user_id)
-        except ThreadNotFoundError:
-            if user_id is None or not await run_in_threadpool(
-                delete_chat_thread_sync, user_id, thread_id
-            ):
-                raise
-            logger.info(
-                "Thread row deleted. thread_id=%s user_id=%s", thread_id, user_id
-            )
-            return
-        await memory.adelete_thread(str(thread_id))
+    memory = agent_memory()
+    try:
+        await ensure_thread_owner(memory, thread_id, user_id)
+    except ThreadNotFoundError:
+        if user_id is None or not await run_in_threadpool(
+            delete_chat_thread_sync, user_id, thread_id
+        ):
+            raise
+        logger.info("Thread row deleted. thread_id=%s user_id=%s", thread_id, user_id)
+        return
+    await memory.adelete_thread(str(thread_id))
     await run_in_threadpool(delete_chat_thread_sync, user_id, thread_id)
     logger.info("Thread deleted. thread_id=%s user_id=%s", thread_id, user_id)
 
 
-async def delete_all_owned_threads(
-    *,
-    db_uri: str,
-    async_dict_row_factory: AsyncRowFactory[DictRow],
-    user_id: Optional[UUID],
-) -> int:
+async def delete_all_owned_threads(*, user_id: Optional[UUID]) -> int:
     """
     Delete every thread the user owns: the checkpoints, blobs and writes of
     each, then the user's list of chats. The threads from before that list
@@ -295,15 +235,15 @@ async def delete_all_owned_threads(
     if user_id is None:
         return 0
 
-    async with _agent_memory(db_uri, async_dict_row_factory) as memory:
-        thread_ids = {
-            checkpoint.config["configurable"]["thread_id"]
-            async for checkpoint in memory.alist(
-                None, filter={OWNER_METADATA_KEY: str(user_id)}
-            )
-        }
-        for thread_id in thread_ids:
-            await memory.adelete_thread(thread_id)
+    memory = agent_memory()
+    thread_ids = {
+        checkpoint.config["configurable"]["thread_id"]
+        async for checkpoint in memory.alist(
+            None, filter={OWNER_METADATA_KEY: str(user_id)}
+        )
+    }
+    for thread_id in thread_ids:
+        await memory.adelete_thread(thread_id)
 
     deleted = await run_in_threadpool(delete_chat_threads_sync, user_id)
     logger.info(

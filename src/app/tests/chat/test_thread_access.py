@@ -162,31 +162,29 @@ class EnsureThreadAccessTests(unittest.IsolatedAsyncioTestCase):
         await thread_access.ensure_thread_access(self.memory, thread_id, self.user_a)
 
 
-class CheckThreadAccessTests(unittest.IsolatedAsyncioTestCase):
-    async def test_opens_a_connection_in_the_agent_schema(self):
-        conn = mock.MagicMock()
-        conn.execute = mock.AsyncMock()
-        cm = mock.MagicMock()
-        cm.__aenter__ = mock.AsyncMock(return_value=conn)
-        cm.__aexit__ = mock.AsyncMock(return_value=False)
+class AccessibleThreadMemoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_the_agent_memory_once_access_is_checked(self):
         thread_id, user_id = uuid.uuid4(), uuid.uuid4()
 
         with (
-            mock.patch(
-                f"{MODULE}.psycopg.AsyncConnection.connect",
-                mock.AsyncMock(return_value=cm),
-            ) as connect,
-            mock.patch(f"{MODULE}.AsyncPostgresSaver") as saver_cls,
+            mock.patch(f"{MODULE}.agent_memory") as agent_memory,
             mock.patch(f"{MODULE}.ensure_thread_access") as ensure,
         ):
-            await thread_access.check_thread_access(
-                db_uri="postgresql://db",
-                async_dict_row_factory=mock.MagicMock(),
-                thread_id=thread_id,
-                user_id=user_id,
+            memory = await thread_access.accessible_thread_memory(
+                thread_id=thread_id, user_id=user_id
             )
 
-        self.assertEqual(connect.await_args.args[0], "postgresql://db")
-        conn.execute.assert_awaited_once_with("SET SEARCH_PATH to agent_related")
-        saver_cls.assert_called_once_with(conn)
-        ensure.assert_awaited_once_with(saver_cls.return_value, thread_id, user_id)
+        self.assertIs(memory, agent_memory.return_value)
+        ensure.assert_awaited_once_with(memory, thread_id, user_id)
+
+    async def test_raises_when_the_caller_may_not_use_the_thread(self):
+        with (
+            mock.patch(f"{MODULE}.agent_memory"),
+            mock.patch(
+                f"{MODULE}.ensure_thread_access", side_effect=ThreadNotFoundError()
+            ),
+            self.assertRaises(ThreadNotFoundError),
+        ):
+            await thread_access.accessible_thread_memory(
+                thread_id=uuid.uuid4(), user_id=uuid.uuid4()
+            )
