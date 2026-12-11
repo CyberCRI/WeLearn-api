@@ -38,6 +38,7 @@ FastAPI service for the WeLearn platform: semantic search over a Qdrant vector s
 - **API key:** `src/app/router.py` mounts every feature router under `settings.API_V1_STR` (`/api/v1`) with `Depends(get_user)`. Every API route therefore requires an `X-API-Key` header, which `shared/infra/security.py` checks against hashed keys in the DB. `/health` and `/` sit outside this router.
 - **Startup (`src/app/core/lifespan.py`):**
   - creates the shared Qdrant client, `app.state.qdrant` (`AsyncQdrantClient`);
+  - opens the chat agent memory's Postgres connection pool (`chat/infra/agent_memory.py`);
   - initialises the shared `ChatMistralAI` model (`tutor/services/tutor.py::chat_model`), also used by the file summary extractor (`tutor/services/extractor.py`);
   - configures LangSmith tracing;
   - preloads the embedding models listed in `EMBEDDING_MODELS_TO_PRELOAD` (`search/services/search.py::preload_embedding_models`). The API answers no request until they are loaded. A model that fails is logged and skipped. `pytest.ini` sets the list to `[]`.
@@ -72,7 +73,7 @@ Code that several features need goes in `shared/`. That includes domain exceptio
 - **Search:** `search/services/search.py::SearchService` embeds the query locally with HuggingFace models loaded from `../models/embedding/<model>/`, relative to the CWD. The models are cached per process in `SearchService.model`; one that was not preloaded loads on the first search that needs it. It then queries Qdrant and joins the hits with Postgres document data. Collections follow the pattern `collection_welearn_<lang>_<model>`.
 - **Chat:**
   - **Stack:** `chat/services/abst_chat.py::AbstractChat` wraps LangChain `create_agent` with `ChatMistralAI`. The agent's search tool is in `chat/services/agent.py`.
-  - **Agent memory:** conversations persist through LangGraph `AsyncPostgresSaver` in the `agent_related` schema, keyed by `thread_id`.
+  - **Agent memory:** conversations persist through LangGraph `AsyncPostgresSaver` in the `agent_related` schema, keyed by `thread_id`. `chat/infra/agent_memory.py` holds one connection pool per process (at most `CHAT_DB_POOL_MAX_SIZE` connections); `agent_memory()` gives each request its own checkpointer on it. The agent graph is built once per process (`get_chat_service` returns one service) and bound to each request's checkpointer.
   - **Streaming:** endpoints return SSE through generators in `chat/services/chat_utils.py`.
 - **Tutor:** there are two generation paths.
   - **BAML pipeline (`tutor/services/orchestrator.py::SyllabusOrchestrator`):**

@@ -69,11 +69,7 @@ class TestChatUtils(unittest.TestCase):
 
 
 class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
-    @mock.patch("src.app.chat.services.chat_utils.AsyncPostgresSaver")
-    @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)
-    async def test_skips_state_fetch_when_tool_call_happened_this_turn(
-        self, mock_connect, mock_saver
-    ):
+    async def test_skips_state_fetch_when_tool_call_happened_this_turn(self):
         async def fake_agent_stream():
             yield {"status": "processing", "docs": [{"id": "fresh-doc"}]}
             yield {"status": "streaming", "content": "answer"}
@@ -85,8 +81,7 @@ class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
         chunks = [
             chunk
             async for chunk in chat_utils._stream_agent_with_memory(
-                db_uri="postgresql://test",
-                async_dict_row_factory=mock.Mock(),
+                memory=mock.Mock(),
                 chatfactory=chatfactory,
                 body=mock.Mock(query="q", corpora=None, sdg_filter=None),
                 sp=mock.Mock(),
@@ -98,11 +93,7 @@ class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
         chatfactory.agent_get_latest_docs.assert_not_called()
         self.assertEqual(len(chunks), 2)
 
-    @mock.patch("src.app.chat.services.chat_utils.AsyncPostgresSaver")
-    @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)
-    async def test_falls_back_to_latest_docs_when_no_tool_call_this_turn(
-        self, mock_connect, mock_saver
-    ):
+    async def test_falls_back_to_latest_docs_when_no_tool_call_this_turn(self):
         async def fake_agent_stream():
             yield {"status": "streaming", "content": "answer reusing prior docs"}
 
@@ -115,8 +106,7 @@ class TestStreamAgentWithMemory(unittest.IsolatedAsyncioTestCase):
         chunks = [
             chunk
             async for chunk in chat_utils._stream_agent_with_memory(
-                db_uri="postgresql://test",
-                async_dict_row_factory=mock.Mock(),
+                memory=mock.Mock(),
                 chatfactory=chatfactory,
                 body=mock.Mock(query="q", corpora=None, sdg_filter=None),
                 sp=mock.Mock(),
@@ -148,8 +138,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
-                    db_uri="postgresql://test",
-                    async_dict_row_factory=mock.Mock(),
+                    memory=mock.Mock(),
                     body=mock.Mock(query="q"),
                     chatfactory=mock.Mock(),
                     sp=mock.Mock(),
@@ -178,8 +167,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
-                    db_uri="postgresql://test",
-                    async_dict_row_factory=mock.Mock(),
+                    memory=mock.Mock(),
                     body=mock.Mock(query="q"),
                     chatfactory=mock.Mock(),
                     sp=mock.Mock(),
@@ -257,8 +245,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
-                    db_uri="postgresql://test",
-                    async_dict_row_factory=mock.Mock(),
+                    memory=mock.Mock(),
                     body=mock.Mock(query="q"),
                     chatfactory=mock.Mock(),
                     sp=mock.Mock(),
@@ -290,8 +277,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             events = [
                 event
                 async for event in chat_utils._stream_agent_response(
-                    db_uri="dbname=test",
-                    async_dict_row_factory=mock.Mock(),
+                    memory=mock.Mock(),
                     body=mock.Mock(query="q"),
                     chatfactory=mock.Mock(),
                     sp=mock.Mock(),
@@ -319,8 +305,7 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(chat_utils, "logger") as logger,
         ):
             async for _ in chat_utils._stream_agent_response(
-                db_uri="dbname=test",
-                async_dict_row_factory=mock.Mock(),
+                memory=mock.Mock(),
                 body=mock.Mock(query="q"),
                 chatfactory=mock.Mock(),
                 sp=mock.Mock(),

@@ -13,6 +13,8 @@ class LifespanTests(IsolatedAsyncioTestCase):
             QDRANT_HOST="http://qdrant",
             QDRANT_PORT=6333,
             EMBEDDING_MODELS_TO_PRELOAD=["model-a", "model-b"],
+            CHAT_DB_POOL_MAX_SIZE=4,
+            postgres_conninfo=lambda: "host=db",
         )
         self.qdrant = MagicMock(close=AsyncMock())
         patches = {
@@ -26,6 +28,12 @@ class LifespanTests(IsolatedAsyncioTestCase):
                 f"{LIFESPAN_MODULE}.AsyncQdrantClient", return_value=self.qdrant
             ),
             "preload": patch(f"{LIFESPAN_MODULE}.preload_embedding_models"),
+            "open_memory": patch(
+                f"{LIFESPAN_MODULE}.open_agent_memory", new=AsyncMock()
+            ),
+            "close_memory": patch(
+                f"{LIFESPAN_MODULE}.close_agent_memory", new=AsyncMock()
+            ),
         }
         self.mocks = {name: p.start() for name, p in patches.items()}
         for p in patches.values():
@@ -40,3 +48,12 @@ class LifespanTests(IsolatedAsyncioTestCase):
 
         self.qdrant.close.assert_awaited_once()
         self.mocks["close_chat"].assert_awaited_once()
+
+    async def test_opens_the_chat_memory_pool_and_closes_it(self):
+        app = SimpleNamespace(state=SimpleNamespace())
+
+        async with lifespan(app):
+            self.mocks["open_memory"].assert_awaited_once_with("host=db", max_size=4)
+            self.mocks["close_memory"].assert_not_awaited()
+
+        self.mocks["close_memory"].assert_awaited_once()

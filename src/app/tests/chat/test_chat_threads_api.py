@@ -47,24 +47,14 @@ def _alist(*checkpoints):
     return mock.MagicMock(side_effect=alist)
 
 
-def _fake_connect():
-    """Replacement for psycopg.AsyncConnection.connect (awaited, then async-with)."""
-    conn = mock.MagicMock()
-    conn.execute = mock.AsyncMock()
-    cm = mock.MagicMock()
-    cm.__aenter__ = mock.AsyncMock(return_value=conn)
-    cm.__aexit__ = mock.AsyncMock(return_value=False)
-    return mock.AsyncMock(return_value=cm), conn
-
-
 @mock.patch(
     "src.app.shared.infra.security.check_api_key_sync",
     new=mock.MagicMock(return_value=True),
 )
 class ChatThreadsRouteTests(unittest.TestCase):
     def setUp(self):
-        self.connect, self.conn = _fake_connect()
         self.saver = mock.MagicMock()
+        self.memory = mock.MagicMock(return_value=self.saver)
         self.saver.aget_tuple = mock.AsyncMock(return_value=None)
         self.saver.adelete_thread = mock.AsyncMock()
         self.saver.alist = _alist()
@@ -72,8 +62,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
         self.delete_row = mock.MagicMock(return_value=False)
         self.list_rows = mock.MagicMock(return_value=[])
         for target, kwargs in (
-            (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
-            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.agent_memory", {"new": self.memory}),
             (
                 f"{THREAD_ACCESS}.get_user_from_session_id",
                 {"side_effect": _user_of_session},
@@ -148,7 +137,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
 
         self.assertEqual(response.json(), {"thread_id": str(thread_id)})
         self.latest_row.assert_called_once_with(USER_A)
-        self.connect.assert_not_awaited()
+        self.memory.assert_not_called()
 
     def test_latest_falls_back_to_checkpoints_when_the_list_fails(self):
         thread_id = uuid.uuid4()
@@ -171,7 +160,6 @@ class ChatThreadsRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"thread_id": str(thread_id)})
-        self.conn.execute.assert_awaited_once_with("SET SEARCH_PATH to agent_related")
 
     def test_latest_filters_on_the_callers_id_with_limit_one(self):
         self.client.get(LATEST_URL, headers=HEADERS_A)
@@ -191,7 +179,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"thread_id": None})
-        self.connect.assert_not_awaited()
+        self.memory.assert_not_called()
         self.saver.alist.assert_not_called()
 
     def test_latest_with_unknown_session_returns_null_without_db(self):
@@ -200,7 +188,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
         )
 
         self.assertEqual(response.json(), {"thread_id": None})
-        self.connect.assert_not_awaited()
+        self.memory.assert_not_called()
 
     # --- DELETE /chat/threads/{thread_id} -----------------------------------
 
@@ -281,7 +269,7 @@ class ChatThreadsRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"deleted": 0})
-        self.connect.assert_not_awaited()
+        self.memory.assert_not_called()
 
     def test_delete_latest_is_not_a_thread_id(self):
         response = self.client.delete(LATEST_URL, headers=HEADERS_A)
@@ -328,11 +316,10 @@ class EnsureThreadOwnerTests(unittest.IsolatedAsyncioTestCase):
 
 class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.connect, self.conn = _fake_connect()
         self.saver = mock.MagicMock()
+        self.memory = mock.MagicMock(return_value=self.saver)
         for target, kwargs in (
-            (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
-            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.agent_memory", {"new": self.memory}),
             (f"{THREAD_ACCESS}.latest_chat_thread_sync", {"return_value": None}),
         ):
             patcher = mock.patch(target, **kwargs)
@@ -341,8 +328,6 @@ class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
 
     async def _find(self):
         return await thread_access.find_latest_thread(
-            db_uri="dbname=test",
-            async_dict_row_factory=mock.MagicMock(),
             user_id=USER_A,
         )
 
@@ -360,14 +345,13 @@ class FindLatestThreadTests(unittest.IsolatedAsyncioTestCase):
 
 class DeleteAllOwnedThreadsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.connect, self.conn = _fake_connect()
         self.saver = mock.MagicMock()
+        self.memory = mock.MagicMock(return_value=self.saver)
         self.saver.adelete_thread = mock.AsyncMock()
         self.saver.alist = _alist()
         self.delete_rows = mock.MagicMock(return_value=0)
         for target, kwargs in (
-            (f"{THREAD_ACCESS}.psycopg.AsyncConnection.connect", {"new": self.connect}),
-            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.agent_memory", {"new": self.memory}),
             (f"{THREAD_ACCESS}.delete_chat_threads_sync", {"new": self.delete_rows}),
         ):
             patcher = mock.patch(target, **kwargs)
@@ -376,8 +360,6 @@ class DeleteAllOwnedThreadsTests(unittest.IsolatedAsyncioTestCase):
 
     async def _delete_all(self, user_id=USER_A):
         return await thread_access.delete_all_owned_threads(
-            db_uri="dbname=test",
-            async_dict_row_factory=mock.MagicMock(),
             user_id=user_id,
         )
 
@@ -413,7 +395,7 @@ class DeleteAllOwnedThreadsTests(unittest.IsolatedAsyncioTestCase):
     async def test_does_nothing_without_a_user(self):
         self.assertEqual(await self._delete_all(user_id=None), 0)
 
-        self.connect.assert_not_awaited()
+        self.memory.assert_not_called()
         self.delete_rows.assert_not_called()
 
 

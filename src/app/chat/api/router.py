@@ -1,14 +1,12 @@
-from typing import Annotated, cast
+from typing import Annotated
 from uuid import UUID
 
-import psycopg
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import AsyncRowFactory, DictRow, dict_row
 
 from src.app.chat.domain import models
+from src.app.chat.infra.agent_memory import agent_memory
 from src.app.chat.infra.queries import list_chat_threads_sync
 from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
@@ -19,7 +17,6 @@ from src.app.chat.services.helpers import (
 )
 from src.app.chat.services.thread_access import (
     accessible_thread_memory,
-    check_thread_access,
     delete_all_owned_threads,
     delete_owned_thread,
     ensure_thread_access,
@@ -47,14 +44,6 @@ logger = utils_logger(__name__)
 router = APIRouter()
 
 settings = get_settings()
-
-
-# libpq key=value string, not a URL, so special characters in the password are safe
-DB_URI = settings.postgres_conninfo()
-
-# psycopg exposes dict_row with a BaseCursor annotation, while AsyncConnection.connect
-# expects an async row factory type. Runtime is valid; cast keeps static typing happy.
-ASYNC_DICT_ROW_FACTORY = cast(AsyncRowFactory[DictRow], dict_row)
 
 THREAD_NOT_FOUND_RESPONSE = {
     404: {
@@ -116,15 +105,8 @@ async def get_chat_history(
     chatfactory=Depends(get_chat_service),
 ) -> list[models.ChatHistoryMessage]:
     user_id = await resolve_caller_user_id(request)
-    async with accessible_thread_memory(
-        db_uri=DB_URI,
-        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
-        thread_id=thread_id,
-        user_id=user_id,
-    ) as memory:
-
-        res = await chatfactory.agent_get_history(thread_id=thread_id, memory=memory)
-        return res
+    memory = await accessible_thread_memory(thread_id=thread_id, user_id=user_id)
+    return await chatfactory.agent_get_history(thread_id=thread_id, memory=memory)
 
 
 @router.get(
@@ -168,11 +150,7 @@ async def get_latest_chat_thread(request: Request) -> models.LatestChatThreadRes
     if user_id is None:
         return models.LatestChatThreadResponse(thread_id=None)
 
-    thread_id = await find_latest_thread(
-        db_uri=DB_URI,
-        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
-        user_id=user_id,
-    )
+    thread_id = await find_latest_thread(user_id=user_id)
     return models.LatestChatThreadResponse(thread_id=thread_id)
 
 
@@ -187,12 +165,7 @@ async def delete_chat_thread(
     request: Request, thread_id: UUID
 ) -> models.ChatThreadDeletedResponse:
     user_id = await resolve_caller_user_id(request)
-    await delete_owned_thread(
-        db_uri=DB_URI,
-        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
-        thread_id=thread_id,
-        user_id=user_id,
-    )
+    await delete_owned_thread(thread_id=thread_id, user_id=user_id)
     return models.ChatThreadDeletedResponse(thread_id=thread_id)
 
 
@@ -204,9 +177,7 @@ async def delete_chat_thread(
 )
 async def delete_chat_threads(request: Request) -> models.ChatThreadsDeletedResponse:
     user_id = await resolve_caller_user_id(request)
-    deleted = await delete_all_owned_threads(
-        db_uri=DB_URI, async_dict_row_factory=ASYNC_DICT_ROW_FACTORY, user_id=user_id
-    )
+    deleted = await delete_all_owned_threads(user_id=user_id)
     return models.ChatThreadsDeletedResponse(deleted=deleted)
 
 
@@ -223,17 +194,9 @@ async def get_chat_thread_docs(
     chatfactory=Depends(get_chat_service),
 ) -> models.ChatThreadDocsResponse:
     user_id = await resolve_caller_user_id(request)
-    async with accessible_thread_memory(
-        db_uri=DB_URI,
-        async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
-        thread_id=thread_id,
-        user_id=user_id,
-    ) as memory:
-        res = await chatfactory.agent_get_latest_docs(
-            thread_id=thread_id, memory=memory
-        )
-
-        return models.ChatThreadDocsResponse(thread_id=thread_id, docs=res or [])
+    memory = await accessible_thread_memory(thread_id=thread_id, user_id=user_id)
+    res = await chatfactory.agent_get_latest_docs(thread_id=thread_id, memory=memory)
+    return models.ChatThreadDocsResponse(thread_id=thread_id, docs=res or [])
 
 
 @router.post(
@@ -267,22 +230,17 @@ async def agent_stream_response(
     )
 
     user_id = await resolve_caller_user_id(request)
+    memory = agent_memory()
     if body.thread_id:
         # checked before the response starts, so a 404 can still be sent
-        await check_thread_access(
-            db_uri=DB_URI,
-            async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
-            thread_id=thread_id,
-            user_id=user_id,
-        )
+        await ensure_thread_access(memory, thread_id, user_id)
     # counted before the response starts, so a 403 can still be sent
     await quota.consume()
     await record_chat_message(thread_id, user_id, body.query)
 
     return StreamingResponse(
         content=_stream_agent_response(
-            db_uri=DB_URI,
-            async_dict_row_factory=ASYNC_DICT_ROW_FACTORY,
+            memory=memory,
             body=body,
             chatfactory=chatfactory,
             sp=sp,
@@ -354,32 +312,23 @@ async def agent_response(
     )
 
     user_id = await resolve_caller_user_id(request)
-    async with await psycopg.AsyncConnection[DictRow].connect(
-        DB_URI,
-        autocommit=True,
-        prepare_threshold=0,
-        row_factory=ASYNC_DICT_ROW_FACTORY,
-    ) as conn:
-        await conn.execute("SET SEARCH_PATH to agent_related")
-        await conn.commit()
+    memory = agent_memory()
+    if body.thread_id:
+        await ensure_thread_access(memory, thread_id, user_id)
 
-        memory = AsyncPostgresSaver(conn)
-        if body.thread_id:
-            await ensure_thread_access(memory, thread_id, user_id)
-
-        async with quota.spend():
-            await record_chat_message(thread_id, user_id, body.query)
-            res = await chatfactory.agent_message(
-                query=body.query,
-                memory=memory,
-                thread_id=thread_id,
-                corpora=body.corpora,
-                sdg_filter=body.sdg_filter,
-                sp=sp,
-                background_tasks=background_tasks,
-                trace_context=trace_context,
-                owner_user_id=user_id,
-            )
+    async with quota.spend():
+        await record_chat_message(thread_id, user_id, body.query)
+        res = await chatfactory.agent_message(
+            query=body.query,
+            memory=memory,
+            thread_id=thread_id,
+            corpora=body.corpora,
+            sdg_filter=body.sdg_filter,
+            sp=sp,
+            background_tasks=background_tasks,
+            trace_context=trace_context,
+            owner_user_id=user_id,
+        )
 
     # the answer's citations were checked by the agent (_ValidateCitations)
     answer = res["messages"][-1]

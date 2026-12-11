@@ -50,14 +50,13 @@ def _extract_document_id(doc):
 
 # thread ownership is covered in test_chat_api_extra.py and test_thread_access.py
 @mock.patch("src.app.chat.api.router.ensure_thread_access", new=mock.AsyncMock())
-@mock.patch("src.app.chat.api.router.check_thread_access", new=mock.AsyncMock())
+@mock.patch("src.app.chat.api.router.agent_memory", new=InMemorySaver)
 @mock.patch("src.app.data_collection.infra.queries.session_maker")
 @mock.patch(
     "src.app.shared.infra.security.check_api_key_sync",
     new=mock.MagicMock(return_value=True),
 )
 class QnATests(unittest.IsolatedAsyncioTestCase):
-    @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)
     @mock.patch(
         "src.app.shared.infra.security.check_api_key_sync",
         new=mock.MagicMock(return_value=True),
@@ -90,7 +89,6 @@ class QnATests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.json()["citations_removed"], 1)
             self.assertIn("docs", response.json())
 
-    @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)
     @mock.patch(
         "src.app.shared.infra.security.check_api_key_sync",
         new=mock.MagicMock(return_value=True),
@@ -149,7 +147,6 @@ class QnATests(unittest.IsolatedAsyncioTestCase):
             ]
             self.assertEqual(returned_ids, [latest_doc_id])
 
-    @mock.patch("psycopg.AsyncConnection.connect", new_callable=mock.AsyncMock)
     @mock.patch(
         "src.app.shared.infra.security.check_api_key_sync",
         new=mock.MagicMock(return_value=True),
@@ -200,17 +197,8 @@ class QnATests(unittest.IsolatedAsyncioTestCase):
         "src.app.shared.infra.security.check_api_key_sync",
         new=mock.MagicMock(return_value=True),
     )
-    @mock.patch(
-        "src.app.chat.services.chat_utils.AsyncPostgresSaver",
-        return_value=InMemorySaver(),
-    )
-    @mock.patch("src.app.chat.services.chat_utils.psycopg.AsyncConnection.connect")
     @mock.patch("src.app.chat.services.abst_chat.AbstractChat.agent_message")
-    def test_chat_agent_stream(self, agent_message_mock, connect_mock, *mocks):
-        fake_conn = mock.AsyncMock()
-        # async with await AsyncConnection.connect(...) as conn:
-        connect_mock.return_value.__aenter__.return_value = fake_conn
-
+    def test_chat_agent_stream(self, agent_message_mock, *mocks):
         async def _fake_stream():
             yield {"status": "test", "content": "fake content"}
 

@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # chat agent: the longest the Mistral client waits for a response (or the next
     # streamed bytes), per attempt, before it retries or fails
     CHAT_LLM_TIMEOUT_SECONDS: int = 120
+    # chat agent memory: the most Postgres connections one API process opens for the
+    # conversations (agent_related schema); a request waits when all are in use
+    CHAT_DB_POOL_MAX_SIZE: int = 10
     # old tutor: one structured LLM call instead of the 3-agent chain (False = revert)
     TUTOR_SINGLE_PASS: bool = True
     # syllabus v2 (/tutor/course/*): the longest one LLM call may take, retries of the

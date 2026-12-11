@@ -37,16 +37,6 @@ def _user_of_session(session_id):
     return SESSION_USERS[session_id]
 
 
-def _fake_connect():
-    conn = mock.MagicMock()
-    conn.execute = mock.AsyncMock()
-    conn.commit = mock.AsyncMock()
-    cm = mock.MagicMock()
-    cm.__aenter__ = mock.AsyncMock(return_value=conn)
-    cm.__aexit__ = mock.AsyncMock(return_value=False)
-    return mock.AsyncMock(return_value=cm)
-
-
 def _left(user_id) -> int:
     return guest_left("chat", user_id)
 
@@ -75,13 +65,8 @@ class ChatGuestQuotaTests(unittest.TestCase):
         self.saver = mock.MagicMock()
         self.saver.aget_tuple = mock.AsyncMock(return_value=None)
         for target, kwargs in (
-            (f"{ROUTER}.psycopg.AsyncConnection.connect", {"new": _fake_connect()}),
-            (f"{ROUTER}.AsyncPostgresSaver", {"return_value": self.saver}),
-            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
-            (
-                "src.app.chat.services.chat_utils.AsyncPostgresSaver",
-                {"return_value": self.saver},
-            ),
+            (f"{ROUTER}.agent_memory", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.agent_memory", {"return_value": self.saver}),
             (
                 f"{THREAD_ACCESS}.get_user_from_session_id",
                 {"side_effect": _user_of_session},

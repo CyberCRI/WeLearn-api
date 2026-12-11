@@ -70,17 +70,6 @@ def _checkpoint(metadata) -> CheckpointTuple:
     )
 
 
-def _fake_connect():
-    """Replacement for psycopg.AsyncConnection.connect (awaited, then async-with)."""
-    conn = mock.MagicMock()
-    conn.execute = mock.AsyncMock()
-    conn.commit = mock.AsyncMock()
-    cm = mock.MagicMock()
-    cm.__aenter__ = mock.AsyncMock(return_value=conn)
-    cm.__aexit__ = mock.AsyncMock(return_value=False)
-    return mock.AsyncMock(return_value=cm), conn
-
-
 @mock.patch(
     "src.app.shared.infra.security.check_api_key_sync",
     new=mock.MagicMock(return_value=True),
@@ -110,24 +99,12 @@ class ChatRouterTests(unittest.TestCase):
             lambda: self.data_collection
         )
 
-        self.connect, self.conn = _fake_connect()
-        patches = [
-            mock.patch(f"{ROUTER}.psycopg.AsyncConnection.connect", self.connect),
-            mock.patch(f"{ROUTER}.AsyncPostgresSaver"),
-        ]
-        self.saver_cls = patches[1].start()
-        patches[0].start()
-        for p in patches:
-            self.addCleanup(p.stop)
         # no checkpoint by default: every thread is a new one
-        self.saver = self.saver_cls.return_value
+        self.saver = mock.MagicMock()
         self.saver.aget_tuple = mock.AsyncMock(return_value=None)
         for target, kwargs in (
-            (f"{THREAD_ACCESS}.AsyncPostgresSaver", {"return_value": self.saver}),
-            (
-                "src.app.chat.services.chat_utils.AsyncPostgresSaver",
-                {"return_value": self.saver},
-            ),
+            (f"{ROUTER}.agent_memory", {"return_value": self.saver}),
+            (f"{THREAD_ACCESS}.agent_memory", {"return_value": self.saver}),
             (
                 f"{THREAD_ACCESS}.get_user_from_session_id",
                 {"side_effect": _user_of_session},
@@ -176,9 +153,6 @@ class ChatRouterTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), history)
-        self.assertEqual(self.connect.await_args.args[0], chat_router.DB_URI)
-        self.assertTrue(self.connect.await_args.kwargs["autocommit"])
-        self.conn.execute.assert_awaited_once_with("SET SEARCH_PATH to agent_related")
         self.chat.agent_get_history.assert_awaited_once_with(
             thread_id=thread_id, memory=self.saver
         )
@@ -205,8 +179,8 @@ class ChatRouterTests(unittest.TestCase):
         self.assertNotIn(DB_SECRET, output)
         self.assertIn("Database error", output)
 
-    def test_history_with_unparsable_conninfo_hides_the_password(self):
-        self.connect.side_effect = psycopg.ProgrammingError(
+    def test_history_with_a_database_programming_error_hides_the_password(self):
+        self.saver.aget_tuple.side_effect = psycopg.ProgrammingError(
             f'invalid percent-encoded token: "{DB_SECRET}"'
         )
 
@@ -219,7 +193,7 @@ class ChatRouterTests(unittest.TestCase):
         self.chat.agent_get_history.assert_not_awaited()
 
     def test_history_with_unreachable_database_returns_503(self):
-        self.connect.side_effect = psycopg.OperationalError(
+        self.saver.aget_tuple.side_effect = psycopg.OperationalError(
             f"connection failed: password={DB_SECRET}"
         )
 
@@ -231,7 +205,7 @@ class ChatRouterTests(unittest.TestCase):
         )
 
     def test_agent_with_unreachable_database_returns_503(self):
-        self.connect.side_effect = psycopg.OperationalError(
+        self.saver.aget_tuple.side_effect = psycopg.OperationalError(
             f"connection failed: password={DB_SECRET}"
         )
 
@@ -244,7 +218,7 @@ class ChatRouterTests(unittest.TestCase):
         self.chat.agent_message.assert_not_awaited()
 
     def test_agent_stream_thread_check_with_unreachable_database_returns_503(self):
-        self.connect.side_effect = psycopg.OperationalError(
+        self.saver.aget_tuple.side_effect = psycopg.OperationalError(
             f"connection failed: password={DB_SECRET}"
         )
 
@@ -310,7 +284,7 @@ class ChatRouterTests(unittest.TestCase):
         self.assertEqual(kwargs["thread_id"], generated)
         self.assertEqual(kwargs["query"], "What are the SDGs?")
         self.assertEqual(kwargs["sdg_filter"], [6])
-        self.assertIs(kwargs["memory"], self.saver_cls.return_value)
+        self.assertIs(kwargs["memory"], self.saver)
         self.assertIs(kwargs["sp"], self.sp)
         self.assertEqual(kwargs["trace_context"]["thread_id"], str(generated))
         self.assertEqual(kwargs["trace_context"]["session_id"], str(session_id))
@@ -497,7 +471,7 @@ class ChatRouterTests(unittest.TestCase):
         self.chat.agent_get_latest_docs.assert_not_awaited()
 
     def test_thread_docs_with_unreachable_database_returns_503(self):
-        self.connect.side_effect = psycopg.OperationalError(
+        self.saver.aget_tuple.side_effect = psycopg.OperationalError(
             f"connection failed: password={DB_SECRET}"
         )
 
