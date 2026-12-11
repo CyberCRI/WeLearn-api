@@ -24,6 +24,7 @@ of `k8s/welearn-api/values.<env>.yaml`, else `values.yaml`, else its default in
 
 | Setting | dev | staging | prod | Default | What it is |
 |---|:-:|:-:|:-:|:-:|---|
+| `CHAT_LLM_TIMEOUT_SECONDS` | _120_ | _120_ | _120_ | `120` | Chat agent: the longest the Mistral client waits for a response (or the next streamed bytes), per attempt, before it retries or fails |
 | `TUTOR_LLM_TIMEOUT_SECONDS` | _60_ | _60_ | _60_ | `60` | Syllabus v2 (/tutor/course/*): the longest one LLM call may take, retries of the Mistral client included; past it the route answers 503 LLM_UNAVAILABLE |
 | `TUTOR_COURSE_IN_FLIGHT_PER_SESSION` | _2_ | _2_ | _2_ | `2` | Per session (or client IP without one), in the memory of each pod: LLM requests running at once, and requests per window |
 | `TUTOR_COURSE_REQUESTS_PER_WINDOW` | _30_ | _30_ | _30_ | `30` | Per session (or client IP without one), in the memory of each pod: LLM requests running at once, and requests per window |

@@ -103,6 +103,11 @@ class TestAbstractChat(unittest.IsolatedAsyncioTestCase):
 
         await self.chat._create_agent()
 
+        _, model_kwargs = mock_chat_mistral_ai.call_args
+        self.assertEqual(
+            model_kwargs["timeout"],
+            mock_get_settings.return_value.CHAT_LLM_TIMEOUT_SECONDS,
+        )
         _, kwargs = mock_create_agent.call_args
         middleware = kwargs["middleware"]
         self.assertEqual(len(middleware), 4)

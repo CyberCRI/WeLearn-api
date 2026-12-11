@@ -236,6 +236,7 @@ class AbstractChat(ABC):
         agent_model = ChatMistralAI(
             model_name=settings.MISTRAL_LLM_MODEL_NAME,
             temperature=settings.LLM_TEMPERATURE,
+            timeout=settings.CHAT_LLM_TIMEOUT_SECONDS,
         )
 
         self.agent_executor = create_agent(
