@@ -16,7 +16,6 @@ from src.app.search.services import search as search_module
 from src.app.search.services.search import (
     SearchService,
     concatenate_same_doc_id_slices,
-    get_subject_vector,
     preload_embedding_models,
 )
 from src.app.shared.domain.collections import Collection, CorpusRelation
@@ -64,20 +63,6 @@ class ModelCacheMixin:
         self.client.query_points = mock.AsyncMock()
         self.client.query_points_groups = mock.AsyncMock()
         self.service = SearchService(client=self.client)
-
-
-class FlavoredWithSubjectTests(TestCase):
-    def test_adds_weighted_subject_embedding(self):
-        result = SearchService.flavored_with_subject(
-            sdg_emb=np.array([1.0, 2.0]),
-            subject_emb=np.array([0.5, -1.0]),
-            discipline_factor=2,
-        )
-        np.testing.assert_allclose(result, [2.0, 0.0])
-
-    def test_default_factor_is_two(self):
-        result = SearchService.flavored_with_subject(np.zeros(2), np.ones(2))
-        np.testing.assert_allclose(result, [2.0, 2.0])
 
 
 class CollectionTests(ModelCacheMixin, IsolatedAsyncioTestCase):
@@ -392,36 +377,15 @@ class EmbedQueryTests(ModelCacheMixin, IsolatedAsyncioTestCase):
             ctx.exception.args, ("Not able to create embed", "EMBED_ERROR")
         )
 
-    async def test_get_query_embed_without_subject(self):
+    async def test_get_query_embed_embeds_the_query(self):
         embedding = np.array([0.1, 0.2])
-        with (
-            mock.patch.object(
-                self.service, "_embed_query", mock.AsyncMock(return_value=embedding)
-            ) as embed,
-            mock.patch.object(SearchService, "flavored_with_subject") as flavored,
-        ):
+        with mock.patch.object(
+            self.service, "_embed_query", mock.AsyncMock(return_value=embedding)
+        ) as embed:
             result = await self.service.get_query_embed(model="m", query="q")
 
         embed.assert_awaited_once_with("q", "m")
-        flavored.assert_not_called()
         self.assertIs(result, embedding)
-
-    async def test_get_query_embed_with_subject_flavors_embedding(self):
-        # B-1: real ndarray subject vector, flavored_with_subject not mocked
-        embedding = np.array([0.1, 0.2])
-        subject_vector = np.array([1.0, -1.0], dtype=np.float32)
-        with mock.patch.object(
-            self.service, "_embed_query", mock.AsyncMock(return_value=embedding)
-        ):
-            result = await self.service.get_query_embed(
-                model="m",
-                query="q",
-                subject_vector=subject_vector,
-                subject_influence_factor=3.0,
-            )
-
-        self.assertIsInstance(result, np.ndarray)
-        np.testing.assert_allclose(result, [3.1, -2.8], rtol=1e-6)
 
 
 class QdrantSearchTests(ModelCacheMixin, IsolatedAsyncioTestCase):
@@ -566,10 +530,6 @@ class SearchHandlerTests(ModelCacheMixin, IsolatedAsyncioTestCase):
         self.sub_corpus = Corpus(source_name="sub")
 
         self.patches = {
-            "subject_vector": mock.patch(
-                f"{SEARCH_MODULE}.get_subject_vector",
-                return_value=np.array([0.5, 0.5]),
-            ),
             "docs": mock.patch(
                 f"{SEARCH_MODULE}.get_documents_according_slice_ids",
                 return_value=self.db_ret,
@@ -610,8 +570,6 @@ class SearchHandlerTests(ModelCacheMixin, IsolatedAsyncioTestCase):
         defaults = dict(
             query="water",
             corpora=("corpus",),
-            subject="maths",
-            influence_factor=3,
             nb_results=12,
             sdg_filter=[4],
         )
@@ -628,13 +586,7 @@ class SearchHandlerTests(ModelCacheMixin, IsolatedAsyncioTestCase):
         )
 
         self.mocks["collection"].assert_awaited_once_with(lang="mul")
-        self.mocks["subject_vector"].assert_called_once_with("maths", "m")
-        self.mocks["embed"].assert_awaited_once()
-        embed_kwargs = self.mocks["embed"].await_args.kwargs
-        self.assertEqual(embed_kwargs["model"], "m")
-        self.assertEqual(embed_kwargs["query"], "water")
-        self.assertEqual(embed_kwargs["subject_influence_factor"], 3)
-        np.testing.assert_array_equal(embed_kwargs["subject_vector"], [0.5, 0.5])
+        self.mocks["embed"].assert_awaited_once_with(model="m", query="water")
         search_kwargs = self.mocks["search"].call_args.kwargs
         self.assertEqual(search_kwargs["collection_info"], "collection_welearn_mul_m")
         self.assertEqual(search_kwargs["nb_results"], 12)
@@ -657,37 +609,6 @@ class SearchHandlerTests(ModelCacheMixin, IsolatedAsyncioTestCase):
         self.assertEqual(first.payload.document_sub_corpus, "sub")
         self.assertEqual(first.payload.document_sdg, [4, 13])
         self.assertEqual(result[1].payload.document_sdg, [])
-
-    async def test_subject_flavors_query_embedding_end_to_end(self):
-        # B-1: only the DB and the embedding model are mocked, so the subject
-        # vector goes through get_subject_vector, get_query_embed and
-        # flavored_with_subject for real
-        self.patches["subject_vector"].stop()
-        self.patches["embed"].stop()
-        subject = np.array([1.0, -1.0], dtype=np.float32)
-        with (
-            mock.patch(
-                f"{SEARCH_MODULE}.get_embeddings_model_id_according_name",
-                return_value=[SimpleNamespace(id=uuid.uuid4())],
-            ),
-            mock.patch(
-                f"{SEARCH_MODULE}.get_subject",
-                return_value=SimpleNamespace(embedding=subject.tobytes()),
-            ),
-            mock.patch.object(
-                self.service,
-                "_embed_query",
-                mock.AsyncMock(return_value=np.array([0.1, 0.2])),
-            ),
-        ):
-            result = await self.service.search_handler(
-                background_tasks=mock.MagicMock(), qp=self._query()
-            )
-
-        embedding = self.mocks["search"].call_args.kwargs["embedding"]
-        self.assertIsInstance(embedding, np.ndarray)
-        np.testing.assert_allclose(embedding, [3.1, -2.8], rtol=1e-6)
-        self.assertEqual(len(result), 2)
 
     async def test_by_document_uses_grouped_search_and_document_sdg(self):
         result = await self.service.search_handler(
@@ -762,49 +683,6 @@ class ConcatenateSkipTests(TestCase):
         ]
 
         self.assertEqual(concatenate_same_doc_id_slices(results), [kept])
-
-
-class GetSubjectVectorTests(TestCase):
-    def test_no_subject_returns_none_without_db_calls(self):
-        with mock.patch(
-            f"{SEARCH_MODULE}.get_embeddings_model_id_according_name"
-        ) as get_models:
-            self.assertIsNone(get_subject_vector(None, "m"))
-            self.assertIsNone(get_subject_vector("", "m"))
-        get_models.assert_not_called()
-
-    @mock.patch(f"{SEARCH_MODULE}.get_subject")
-    @mock.patch(f"{SEARCH_MODULE}.get_embeddings_model_id_according_name")
-    def test_unknown_embedding_model_returns_none(self, get_models, get_subject):
-        get_models.return_value = [None]
-
-        self.assertIsNone(get_subject_vector("maths", "m"))
-        get_models.assert_called_once_with("m")
-        get_subject.assert_not_called()
-
-    @mock.patch(f"{SEARCH_MODULE}.get_subject", return_value=None)
-    @mock.patch(f"{SEARCH_MODULE}.get_embeddings_model_id_according_name")
-    def test_subject_not_in_db_returns_none(self, get_models, get_subject):
-        model_id = uuid.uuid4()
-        get_models.return_value = [SimpleNamespace(id=model_id), None]
-
-        self.assertIsNone(get_subject_vector("maths", "m"))
-        get_subject.assert_called_once_with(
-            subject="maths", embedding_models_ids=[model_id]
-        )
-
-    @mock.patch(f"{SEARCH_MODULE}.get_subject")
-    @mock.patch(f"{SEARCH_MODULE}.get_embeddings_model_id_according_name")
-    def test_subject_found_returns_decoded_vector(self, get_models, get_subject):
-        get_models.return_value = [SimpleNamespace(id=uuid.uuid4())]
-        vector = np.array([0.25, -1.5, 3.0], dtype=np.float32)
-        get_subject.return_value = SimpleNamespace(embedding=vector.tobytes())
-
-        result = get_subject_vector("maths", "m")
-
-        # an ndarray, not a list: flavored_with_subject computes `factor * vector`
-        self.assertIsInstance(result, np.ndarray)
-        np.testing.assert_array_equal(result, vector)
 
 
 class GetQdrantTests(IsolatedAsyncioTestCase):

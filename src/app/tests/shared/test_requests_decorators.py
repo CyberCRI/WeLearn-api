@@ -207,16 +207,12 @@ class DecoratedAsyncFunctionsTests(TestCase):
     """D-2: these async functions used to be wrapped by the sync decorator."""
 
     def test_previously_misdecorated_functions_are_coroutine_functions(self):
-        from src.app.micro_learning.services.helpers import (
-            collection_and_model_id_according_lang,
-        )
         from src.app.search.services.search import SearchService
         from src.app.shared.utils.utils import get_files_content
 
         for func in (
             SearchService.get_query_embed,
             SearchService._embed_query,
-            collection_and_model_id_according_lang,
             get_files_content,
         ):
             with self.subTest(func=func.__qualname__):

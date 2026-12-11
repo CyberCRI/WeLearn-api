@@ -2453,32 +2453,6 @@
         "title": "IntegrateSustainabilityRequest",
         "type": "object"
       },
-      "JourneySection": {
-        "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "documents": {
-            "items": {
-              "$ref": "#/components/schemas/ScoredPoint"
-            },
-            "title": "Documents",
-            "type": "array"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "content",
-          "documents"
-        ],
-        "title": "JourneySection",
-        "type": "object"
-      },
       "LatestChatThreadResponse": {
         "properties": {
           "thread_id": {
@@ -4275,145 +4249,6 @@
         ]
       }
     },
-    "/api/v1/micro_learning/full_journey": {
-      "get": {
-        "description": "Get all documents for the micro learning journey of one sdg",
-        "operationId": "micro_learning-get_full_journey",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "sdg",
-            "required": true,
-            "schema": {
-              "title": "Sdg",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "subject",
-            "required": true,
-            "schema": {
-              "title": "Subject",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "lang",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Lang"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "items": {
-                      "$ref": "#/components/schemas/JourneySection"
-                    },
-                    "type": "array"
-                  },
-                  "title": "Response Micro Learning-Get Full Journey",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          }
-        ],
-        "summary": "get the full journey",
-        "tags": [
-          "micro_learning"
-        ]
-      }
-    },
-    "/api/v1/micro_learning/subject_list": {
-      "get": {
-        "description": "Retrieve all the subjects",
-        "operationId": "micro_learning-get_subject_list",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "lang",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Lang"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "title": "Response Micro Learning-Get Subject List",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          }
-        ],
-        "summary": "get subject's list",
-        "tags": [
-          "micro_learning"
-        ]
-      }
-    },
     "/api/v1/qna/chat/agent": {
       "post": {
         "description": "This endpoint is used to get an agent response to the user's message",
@@ -4930,34 +4765,6 @@
           },
           {
             "in": "query",
-            "name": "subject",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Subject"
-            }
-          },
-          {
-            "in": "query",
-            "name": "influence_factor",
-            "required": false,
-            "schema": {
-              "default": 2,
-              "maximum": 10,
-              "minimum": 0,
-              "title": "Influence Factor",
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
             "name": "relevance_factor",
             "required": false,
             "schema": {
@@ -5057,38 +4864,6 @@
               "minimum": 1,
               "title": "Nb Results",
               "type": "integer"
-            }
-          },
-          {
-            "description": "Optional subject hint to influence semantic ranking.",
-            "in": "query",
-            "name": "subject",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Optional subject hint to influence semantic ranking.",
-              "title": "Subject"
-            }
-          },
-          {
-            "description": "Weight applied to subject influence during flavored embedding.",
-            "in": "query",
-            "name": "influence_factor",
-            "required": false,
-            "schema": {
-              "default": 2,
-              "description": "Weight applied to subject influence during flavored embedding.",
-              "maximum": 10,
-              "minimum": 0,
-              "title": "Influence Factor",
-              "type": "number"
             }
           },
           {
@@ -5390,38 +5165,6 @@
               "minimum": 1,
               "title": "Nb Results",
               "type": "integer"
-            }
-          },
-          {
-            "description": "Optional subject hint to influence semantic ranking.",
-            "in": "query",
-            "name": "subject",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Optional subject hint to influence semantic ranking.",
-              "title": "Subject"
-            }
-          },
-          {
-            "description": "Weight applied to subject influence during flavored embedding.",
-            "in": "query",
-            "name": "influence_factor",
-            "required": false,
-            "schema": {
-              "default": 2,
-              "description": "Weight applied to subject influence during flavored embedding.",
-              "maximum": 10,
-              "minimum": 0,
-              "title": "Influence Factor",
-              "type": "number"
             }
           },
           {
@@ -8137,10 +7880,6 @@
     {
       "description": "Tests for tutor operations",
       "name": "tutor"
-    },
-    {
-      "description": "Micro learning journey operations",
-      "name": "micro_learning"
     },
     {
       "description": "User operations",

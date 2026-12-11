@@ -56,7 +56,7 @@ FastAPI service for the WeLearn platform: semantic search over a Qdrant vector s
 
 `src/app/<feature>/` holds `api/` (router), `domain/` (Pydantic models), `services/` (logic) and `infra/` (DB queries and external clients).
 
-The features are `search`, `chat`, `tutor`, `user`, `metric`, `micro_learning`, `bibliography` and `data_collection`.
+The features are `search`, `chat`, `tutor`, `user`, `metric`, `bibliography` and `data_collection`.
 
 `data_collection` has no router; other features call it to record analytics.
 

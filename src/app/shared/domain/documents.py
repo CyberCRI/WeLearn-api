@@ -1,6 +1,5 @@
 import hashlib
 import uuid
-from enum import StrEnum, auto
 from statistics import mean
 from typing import Counter
 
@@ -40,16 +39,6 @@ class EnhancedDocumentSlice(BaseModel):
     score: float
     id: uuid.UUID | None = None
     payload: EnhancedDocumentSlicePayloadModel
-
-
-class JourneySectionType(StrEnum):
-    INTRODUCTION = auto()
-    TARGET = auto()
-
-
-class JourneySection(BaseModel):
-    type: JourneySectionType
-    content: EnhancedDocumentSlice
 
 
 class ContainedSlice:

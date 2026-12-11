@@ -213,8 +213,6 @@ class DefaultCorpusTests(IsolatedAsyncioTestCase):
                     params = await get_search_params(
                         body=query_type(query="water", corpora=None),
                         nb_results=30,
-                        subject=None,
-                        influence_factor=2,
                         relevance_factor=1,
                         concatenate=True,
                     )
@@ -228,8 +226,6 @@ class DefaultCorpusTests(IsolatedAsyncioTestCase):
             params = await get_params(
                 body=SearchQuery(query="water", corpora=["hidden"]),
                 nb_results=30,
-                subject=None,
-                influence_factor=2,
                 relevance_factor=1,
                 concatenate=True,
             )
@@ -786,9 +782,7 @@ class DocumentsByIdsTests(IsolatedAsyncioTestCase):
                         query=[long_query],
                         sdg_filter=None,
                         corpora=("visible",),
-                        subject=None,
                         nb_results=10,
-                        influence_factor=2.0,
                         relevance_factor=1.0,
                     ),
                     background_tasks=mock.ANY,

@@ -49,16 +49,6 @@ async def get_params(
         le=100,
         description="Maximum number of search results to return.",
     ),
-    subject: str | None = Query(
-        None,
-        description="Optional subject hint to influence semantic ranking.",
-    ),
-    influence_factor: float = Query(
-        2,
-        ge=0,
-        le=10,
-        description="Weight applied to subject influence during flavored embedding.",
-    ),
     relevance_factor: float = Query(
         1,
         ge=0,
@@ -74,8 +64,6 @@ async def get_params(
         query=body.query or "",
         nb_results=nb_results,
         lang=body.lang,
-        subject=subject,
-        influence_factor=influence_factor,
         relevance_factor=relevance_factor,
         concatenate=concatenate,
         sdg_filter=body.sdg_filter,
@@ -96,16 +84,12 @@ async def get_document_search_params(
         description="Core search payload containing query text and optional corpus/language/SDG filters.",
     ),
     nb_results: int = Query(30, ge=1, le=100),
-    subject: str | None = Query(None),
-    influence_factor: float = Query(2, ge=0, le=10),
     relevance_factor: float = Query(1, ge=0, le=1),
     concatenate: bool = Query(True),
 ) -> EnhancedSearchQuery:
     return await get_params(
         body=body,
         nb_results=nb_results,
-        subject=subject,
-        influence_factor=influence_factor,
         relevance_factor=relevance_factor,
         concatenate=concatenate,
     )
