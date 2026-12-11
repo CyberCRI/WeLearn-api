@@ -3,6 +3,7 @@ import json
 import time
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import httpx
 from ecologits.estimations import text_impacts
@@ -12,6 +13,7 @@ from langchain_core.tracers.langchain import LangChainTracer
 from langsmith.utils import get_env_var
 from pydantic import BaseModel, SecretStr
 
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI
 
 
@@ -99,6 +101,31 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         response = self.model.invoke("hello", config=self.config)
         self.assertEqual(response.content, "hello")
         self.assert_estimate()
+
+    async def test_attribution_and_estimate_on_streaming_agent_model_run(self):
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid4()
+        )
+        self.config["metadata"] = {
+            "owner_user_id": "existing-owner",
+            **attribution.trace_metadata(),
+        }
+        agent = create_agent(model=self.model, tools=[])
+        async for _ in agent.astream(
+            {"messages": [{"role": "user", "content": "hello"}]},
+            config=self.config,
+            stream_mode="messages",
+        ):
+            pass
+
+        runs = [call.args[0] for call in self.end.call_args_list]
+        model_run = next(run for run in runs if run.run_type == "llm")
+        self.assertEqual(model_run.metadata["owner_user_id"], "existing-owner")
+        self.assertEqual(model_run.metadata["principal_kind"], "account")
+        self.assertEqual(
+            model_run.metadata["welearn_user_id"], str(attribution.welearn_user_id)
+        )
+        self.assertIn("energy", model_run.metadata["ecologits"])
 
     async def test_async_invoke_records_impact_on_model_run(self):
         response = await self.model.ainvoke("hello", config=self.config)

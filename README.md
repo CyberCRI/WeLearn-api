@@ -171,6 +171,13 @@ zero estimate. EcoLogits currently does not model input-token impacts; failed
 calls, cache hits and incomplete streams may not have an estimate. See the
 [EcoLogits methodology](https://ecologits.ai/latest/methodology/).
 
+The shared `ImpactAttribution` contract defines model-run metadata for future
+per-user estimates: `principal_kind` is `account`, `guest` or `unattributed`.
+Account and guest runs carry a `welearn_user_id` UUID string; unattributed runs
+omit it. It is separate from chat's existing `owner_user_id`. Request identity
+resolution and propagation are not yet implemented, so existing runs should not
+be assumed to have these fields.
+
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:
 
