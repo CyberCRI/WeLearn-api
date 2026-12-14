@@ -7,6 +7,7 @@ of the course. The part it names is then matched to the course as the teacher wr
 the client can show and place it; a part that is not in the course is dropped.
 """
 
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.connections import (
     MAX_IDEAS,
     MAX_QUERY_CHARS,
@@ -86,7 +87,10 @@ def to_ideas(answer: IdeasAnswer, parts: list[str]) -> ConnectionIdeasResponse:
 
 
 async def find_connection_ideas(
-    course: ConfirmedCourse, lang: TutorLang
+    course: ConfirmedCourse,
+    lang: TutorLang,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> ConnectionIdeasResponse:
     """
     At most MAX_IDEAS connections for the course, or none with the reason why.
@@ -98,5 +102,6 @@ async def find_connection_ideas(
         IdeasAnswer,
         {"course": course_block(course)},
         {"max_ideas": MAX_IDEAS},
+        impact_attribution=impact_attribution,
     )
     return to_ideas(answer, course_parts(course))

@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from unittest import mock
+from uuid import uuid4
 
 import httpx
 from jinja2 import DictLoader, Environment, StrictUndefined, UndefinedError
@@ -8,6 +9,7 @@ from langchain_core.exceptions import OutputParserException
 from pydantic import BaseModel
 
 from src.app.shared.domain.exceptions import LLMUnavailableError, UnusableLLMOutputError
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.services import llm
 
 PROMPTS = {
@@ -159,10 +161,15 @@ class StructuredCallTests(unittest.IsolatedAsyncioTestCase):
         model.with_structured_output.return_value = structured
         return model, structured
 
-    async def _call(self, model):
+    async def _call(self, model, attribution=None):
         with mock.patch.object(llm.tutor, "chat_model", model):
             return await llm.structured_call(
-                "ideas", "en", Ideas, {"course": "A course"}, {"max_ideas": 2}
+                "ideas",
+                "en",
+                Ideas,
+                {"course": "A course"},
+                {"max_ideas": 2},
+                impact_attribution=attribution,
             )
 
     async def test_returns_the_answer_as_the_schema(self):
@@ -186,12 +193,22 @@ class StructuredCallTests(unittest.IsolatedAsyncioTestCase):
         model, structured = self._model(
             [OutputParserException("bad json"), Ideas(titles=["Water"])]
         )
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid4()
+        )
 
         with self.assertLogs(llm.logger, level="WARNING") as logs:
-            result = await self._call(model)
+            result = await self._call(model, attribution)
 
         self.assertEqual(result, Ideas(titles=["Water"]))
         self.assertEqual(structured.ainvoke.await_count, 2)
+        for call in structured.ainvoke.await_args_list:
+            metadata = call.kwargs["config"]["metadata"]
+            self.assertEqual(
+                metadata["welearn_user_id"], str(attribution.welearn_user_id)
+            )
+            self.assertEqual(metadata["principal_kind"], "account")
+            self.assertEqual(metadata["prompt"], "ideas")
         # no answer content in the logs
         self.assertNotIn("bad json", "\n".join(logs.output))
 

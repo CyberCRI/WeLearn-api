@@ -77,6 +77,7 @@ from src.app.user.services.guest_quota import (
     GuestQuota,
     guest_quota,
 )
+from src.app.user.services.impact_attribution import resolve_impact_attribution
 
 logger = utils_logger(__name__)
 
@@ -147,6 +148,7 @@ course_router = APIRouter(
     summary="Read a course document (syllabus v2)",
 )
 async def read_course_document(
+    request: Request,
     file: Annotated[UploadFile, File()],
     lang: Annotated[TutorLang, Form()] = "en",
     focus: Annotated[str | None, Form(max_length=MAX_FOCUS_CHARS)] = None,
@@ -164,8 +166,9 @@ async def read_course_document(
     # the text goes back to the teacher (checked values, the complete updated syllabus):
     # its paragraphs, line breaks and accents are kept
     [text] = await get_files_content([file], keep_layout=True)
+    attribution = await resolve_impact_attribution(request)
     async with quota.spend():
-        return await read_course(text, lang, focus)
+        return await read_course(text, lang, focus, impact_attribution=attribution)
 
 
 UNUSABLE_LLM_OUTPUT_RESPONSE: dict[int | str, dict] = {
@@ -185,6 +188,7 @@ COURSE_ROUTE_RESPONSES = {**COURSE_LIMIT_RESPONSES, **COURSE_TOO_LARGE_RESPONSE}
     summary="Suggest sustainability connections for a course (syllabus v2)",
 )
 async def suggest_connection_ideas(
+    request: Request,
     body: ConnectionIdeasRequest,
 ) -> ConnectionIdeasResponse:
     """
@@ -194,7 +198,10 @@ async def suggest_connection_ideas(
     `lang` is the teacher's language (the answer's).
     """
     ensure_course_fits(body.course)
-    return await find_connection_ideas(body.course, body.lang)
+    attribution = await resolve_impact_attribution(request)
+    return await find_connection_ideas(
+        body.course, body.lang, impact_attribution=attribution
+    )
 
 
 @course_router.post(
@@ -204,6 +211,7 @@ async def suggest_connection_ideas(
     summary="Find and judge the WeLearn resources of a connection (syllabus v2)",
 )
 async def judge_connection_evidence(
+    request: Request,
     body: ConnectionEvidenceRequest,
     background_tasks: BackgroundTasks,
     sp: SearchService = Depends(get_search_service),
@@ -218,8 +226,14 @@ async def judge_connection_evidence(
     idea alone. `lang` is the teacher's language (the answer's).
     """
     ensure_course_fits(body.course)
+    attribution = await resolve_impact_attribution(request)
     return await find_connection_evidence(
-        body.course, body.idea, body.lang, sp, background_tasks
+        body.course,
+        body.idea,
+        body.lang,
+        sp,
+        background_tasks,
+        impact_attribution=attribution,
     )
 
 
@@ -234,6 +248,7 @@ async def judge_connection_evidence(
     summary="Propose one checked change to the course for a connection (syllabus v2)",
 )
 async def propose_course_adaptation(
+    request: Request,
     body: AdaptationRequest,
     quota: GuestQuota = Depends(guest_quota("adaptation")),
 ) -> AdaptationProposal:
@@ -247,8 +262,11 @@ async def propose_course_adaptation(
     A guest's change counts against their daily adaptations, refunded if it fails.
     """
     ensure_course_fits(body.course)
+    attribution = await resolve_impact_attribution(request)
     async with quota.spend():
-        return await adapt_course(body.course, body.connection, body.lang)
+        return await adapt_course(
+            body.course, body.connection, body.lang, impact_attribution=attribution
+        )
 
 
 # included here, so the routes keep their place in the API contract
@@ -261,6 +279,7 @@ router.include_router(course_router)
     dependencies=[Depends(mark_ai_generated)],
 )
 async def extract_files_content(
+    request: Request,
     files: Annotated[list[UploadFile], File()],
     response: Response,
     lang: TutorLang = "en",
@@ -273,10 +292,13 @@ async def extract_files_content(
     """
     files_content_str = await _read_documents(files)
     await quota.require_left("syllabus")
+    attribution = await resolve_impact_attribution(request)
 
     try:
         async with quota.spend():
-            return await extract_files_summaries(files_content_str, lang)
+            return await extract_files_summaries(
+                files_content_str, lang, impact_attribution=attribution
+            )
 
     except HTTPException:
         raise
@@ -422,9 +444,16 @@ async def create_syllabus(
         "query_extracts_count": len(body.extracts),
         "documents_count": len(body.documents),
     }
+    attribution = await resolve_impact_attribution(request)
     await quota.consume()
     try:
-        results = await tutor_manager(body, lang, settings, trace_context=trace_context)
+        results = await tutor_manager(
+            body,
+            lang,
+            settings,
+            trace_context=trace_context,
+            impact_attribution=attribution,
+        )
     except Exception as e:
         await quota.refund()
         logger.error(f"Syllabus generation failed: {e}")
@@ -474,6 +503,7 @@ async def handle_syllabus_feedback(
     """
     session_id = extract_session_cookie(request)
 
+    attribution = await resolve_impact_attribution(request)
     try:
         async with quota.spend():
             syllabus = await apply_feedback(
@@ -484,6 +514,7 @@ async def handle_syllabus_feedback(
                     "feature": "syllabus_feedback",
                     "session_id": str(session_id) if session_id else None,
                 },
+                impact_attribution=attribution,
             )
 
         await data_collection.register_syllabus_data(

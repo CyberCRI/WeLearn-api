@@ -17,6 +17,7 @@ from pydantic import BaseModel, SecretStr
 from src.app.chat.services.abst_chat import AbstractChat
 from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI
+from src.app.tutor.services import llm as tutor_llm
 
 
 def _transport(request):
@@ -336,9 +337,20 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.model.async_client = self.async_client
         self.start_patch.stop()
         self.end_patch.stop()
-        response = await self.model.with_structured_output(Answer).ainvoke(
-            "hello", config=self.config
+        self.model.callbacks = [self.tracer]
+        self.model.metadata = {"existing": "kept"}
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid4()
         )
+        with patch.object(tutor_llm.tutor, "chat_model", self.model):
+            response = await tutor_llm.structured_call(
+                "selection",
+                "en",
+                Answer,
+                {"resource": "hello"},
+                {"count": 1},
+                impact_attribution=attribution,
+            )
         self.assertIsInstance(response, Answer)
         assert isinstance(response, Answer)
         self.assertEqual(response.answer, "hello")
@@ -346,6 +358,9 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         model_update = next(update for update in updates if update["run_type"] == "llm")
         metadata = model_update["extra"]["metadata"]
         self.assertEqual(metadata["existing"], "kept")
+        self.assertEqual(metadata["principal_kind"], "account")
+        self.assertEqual(metadata["welearn_user_id"], str(attribution.welearn_user_id))
+        self.assertEqual(metadata["prompt"], "selection")
         self.assertIn("energy", metadata["ecologits"])
         self.assertNotIn("ecologits", model_update["outputs"])
 

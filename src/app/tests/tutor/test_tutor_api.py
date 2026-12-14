@@ -20,6 +20,7 @@ from src.app.shared.domain.exceptions import (
     UnusableLLMOutputError,
     UnusableReadingError,
 )
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tests.user.guest_usage_db import (
     guest_left,
     guest_refusals,
@@ -113,6 +114,14 @@ class TutorApiTestCase(TestCase):
 
         self.client = TestClient(app)
         self.safe_client = TestClient(app, raise_server_exceptions=False)
+        self.attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid.uuid4()
+        )
+        attribution_patch = patch(
+            f"{ROUTER}.resolve_impact_attribution", return_value=self.attribution
+        )
+        self.resolve_attribution = attribution_patch.start()
+        self.addCleanup(attribution_patch.stop)
 
 
 class TestMasFilesContent(TutorApiTestCase):
@@ -415,6 +424,8 @@ class TestCreateSyllabus(TutorApiTestCase):
         args = mock_manager.await_args
         self.assertEqual(args.args[0].course_title, "Ecology 101")
         self.assertEqual(args.args[1], "fr")
+        self.assertIs(args.kwargs["impact_attribution"], self.attribution)
+        self.resolve_attribution.assert_awaited_once()
         self.assertEqual(
             args.kwargs["trace_context"],
             {
@@ -493,6 +504,8 @@ class TestSyllabusFeedback(TutorApiTestCase):
 
         args = mock_feedback.await_args
         self.assertEqual(args.args[0].feedback, "more sessions please")
+        self.assertIs(args.kwargs["impact_attribution"], self.attribution)
+        self.resolve_attribution.assert_awaited_once()
         self.assertEqual(
             args.kwargs["trace_context"],
             {
@@ -1084,7 +1097,12 @@ class TestTutorInputLimits(TutorApiTestCase):
             response = self.post_files(f"{BASE}/files/content", nb_files=2)
 
         self.assertEqual(response.status_code, 200)
-        mock_extract.assert_awaited_once_with("aaaaa__DOCUMENT_SEPARATOR__bbbbb", "en")
+        mock_extract.assert_awaited_once_with(
+            "aaaaa__DOCUMENT_SEPARATOR__bbbbb",
+            "en",
+            impact_attribution=self.attribution,
+        )
+        self.resolve_attribution.assert_awaited_once()
         self.assertIn("tutor_documents_truncated", "\n".join(logs.output))
 
     def test_files_content_rejects_unknown_lang(self):
@@ -1194,7 +1212,10 @@ class TestCourseRead(TutorApiTestCase):
         response = self.post_file(b"  A course \n", lang="fr", focus="UE 1")
 
         self.assertEqual(response.status_code, 200)
-        mock_read.assert_awaited_once_with("A course", "fr", "UE 1")
+        mock_read.assert_awaited_once_with(
+            "A course", "fr", "UE 1", impact_attribution=self.attribution
+        )
+        self.resolve_attribution.assert_awaited_once()
         body = response.json()
         self.assertEqual(body["reading"]["title"], "Ecology")
         self.assertEqual(body["text"], "A course")
@@ -1215,7 +1236,10 @@ class TestCourseRead(TutorApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         mock_read.assert_awaited_once_with(
-            "Objectifs\n\nComprendre l’économie.", "en", None
+            "Objectifs\n\nComprendre l’économie.",
+            "en",
+            None,
+            impact_attribution=self.attribution,
         )
 
     @patch(f"{ROUTER}.read_course", new_callable=AsyncMock)
@@ -1229,7 +1253,9 @@ class TestCourseRead(TutorApiTestCase):
 
         self.post_file()
 
-        mock_read.assert_awaited_once_with("A course", "en", None)
+        mock_read.assert_awaited_once_with(
+            "A course", "en", None, impact_attribution=self.attribution
+        )
 
     @patch(f"{ROUTER}.read_course", new_callable=AsyncMock)
     def test_a_file_without_text_is_422_empty_document_text(self, mock_read):
@@ -1310,6 +1336,10 @@ class TestConnectionIdeas(TutorApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         course, lang = mock_find.await_args.args
+        self.assertIs(
+            mock_find.await_args.kwargs["impact_attribution"], self.attribution
+        )
+        self.resolve_attribution.assert_awaited_once()
         self.assertEqual(course, ConfirmedCourse.model_validate(self.COURSE))
         self.assertEqual(lang, "fr")
         self.assertEqual(response.json()["ideas"][0]["anchor"], "GDP")
@@ -1377,6 +1407,10 @@ class TestConnectionEvidence(TutorApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         course, idea, lang, search, _ = mock_find.await_args.args
+        self.assertIs(
+            mock_find.await_args.kwargs["impact_attribution"], self.attribution
+        )
+        self.resolve_attribution.assert_awaited_once()
         self.assertEqual(course, ConfirmedCourse.model_validate(self.BODY["course"]))
         self.assertEqual(idea.queries, ["limits of GDP", "beyond GDP"])
         self.assertEqual(lang, "fr")
@@ -1457,6 +1491,10 @@ class TestCourseAdaptation(TutorApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         course, connection, lang = mock_adapt.await_args.args
+        self.assertIs(
+            mock_adapt.await_args.kwargs["impact_attribution"], self.attribution
+        )
+        self.resolve_attribution.assert_awaited_once()
         self.assertEqual(course.title, "Ecology")
         self.assertEqual(connection.anchor, "Soils")
         self.assertEqual(len(connection.resources), 1)

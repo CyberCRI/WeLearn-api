@@ -1,9 +1,11 @@
 import unittest
 from unittest import mock
+from uuid import uuid4
 
 from pydantic import ValidationError
 
 from src.app.shared.domain.exceptions import UnusableLLMOutputError
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.connections import (
     ConfirmedCourse,
     ConnectionIdea,
@@ -198,10 +200,15 @@ class ToIdeasTests(unittest.TestCase):
 class FindConnectionIdeasTests(unittest.IsolatedAsyncioTestCase):
     async def test_sends_the_course_as_data_and_ties_the_ideas_to_it(self):
         answer = IdeasAnswer(ideas=[IdeaAnswer(**idea())])
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid4()
+        )
         with mock.patch.object(
             connections, "structured_call", new=mock.AsyncMock(return_value=answer)
         ) as call:
-            response = await find_connection_ideas(COURSE, "fr")
+            response = await find_connection_ideas(
+                COURSE, "fr", impact_attribution=attribution
+            )
 
         call.assert_awaited_once_with(
             "ideas",
@@ -209,6 +216,7 @@ class FindConnectionIdeasTests(unittest.IsolatedAsyncioTestCase):
             IdeasAnswer,
             {"course": course_block(COURSE)},
             {"max_ideas": 4},
+            impact_attribution=attribution,
         )
         self.assertEqual(response.ideas[0].anchor, "Le PIB : définition et mesure")
 

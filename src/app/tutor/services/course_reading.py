@@ -16,6 +16,7 @@ from src.app.shared.domain.exceptions import (
     UnusableLLMOutputError,
     UnusableReadingError,
 )
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.course import (
     CourseOutline,
@@ -272,7 +273,11 @@ def clean_reading(reading: CourseReading) -> CourseReading:
 
 
 async def read_course(
-    text: str, lang: TutorLang, focus: str | None = None
+    text: str,
+    lang: TutorLang,
+    focus: str | None = None,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> CourseReadResponse:
     """
     Read a course document's text. `focus` reads only one of the courses the document
@@ -290,7 +295,12 @@ async def read_course(
 
     try:
         reading = await structured_call(
-            "read", lang, CourseReading, {"course": parts[0], **focus_data}, variables
+            "read",
+            lang,
+            CourseReading,
+            {"course": parts[0], **focus_data},
+            variables,
+            impact_attribution=impact_attribution,
         )
     except UnusableLLMOutputError as e:
         raise UnusableReadingError() from e
@@ -309,6 +319,7 @@ async def read_course(
                 CourseOutline,
                 {"course_part": part, **focus_data},
                 variables,
+                impact_attribution=impact_attribution,
             )
         except UnusableLLMOutputError:
             is_partial = True

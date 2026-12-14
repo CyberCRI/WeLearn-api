@@ -1,11 +1,13 @@
 import unittest
 from unittest import mock
+from uuid import uuid4
 
 from src.app.shared.domain.exceptions import (
     LLMUnavailableError,
     UnusableLLMOutputError,
     UnusableReadingError,
 )
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.course import (
     CourseOutline,
     CourseReading,
@@ -307,7 +309,12 @@ class ReadCourseTests(unittest.IsolatedAsyncioTestCase):
             response = await read_course("short text", "fr")
 
         call.assert_awaited_once_with(
-            "read", "fr", CourseReading, {"course": "short text"}, {"has_focus": False}
+            "read",
+            "fr",
+            CourseReading,
+            {"course": "short text"},
+            {"has_focus": False},
+            impact_attribution=None,
         )
         self.assertEqual(response.text, "short text")
         self.assertFalse(response.is_text_truncated)
@@ -317,6 +324,7 @@ class ReadCourseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_long_document_topics_are_completed_part_by_part(self):
         text = "a" * 10 + "b" * 10 + "c" * 5
+        attribution = ImpactAttribution(principal_kind="guest", welearn_user_id=uuid4())
         with (
             mock.patch.object(
                 course_reading,
@@ -331,10 +339,16 @@ class ReadCourseTests(unittest.IsolatedAsyncioTestCase):
                 CourseOutline(summary="Ignored", topics=[topic("Air")]),
             ) as call,
         ):
-            response = await read_course(text, "en")
+            response = await read_course(text, "en", impact_attribution=attribution)
 
         prompts = [c.args[0] for c in call.await_args_list]
         self.assertEqual(prompts, ["read", "read_outline", "read_outline"])
+        self.assertTrue(
+            all(
+                c.kwargs["impact_attribution"] is attribution
+                for c in call.await_args_list
+            )
+        )
         self.assertEqual(call.await_args_list[1].args[3], {"course_part": "b" * 10})
         self.assertEqual(titles(response.reading.topics), ["Soils", "Water", "Air"])
         self.assertTrue(response.is_text_truncated)

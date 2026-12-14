@@ -17,6 +17,7 @@ from fastapi import BackgroundTasks
 from src.app.search.domain.models import EnhancedSearchQuery, SearchMethods
 from src.app.search.services.search import SearchService, resolve_corpora
 from src.app.shared.domain.documents import EnhancedDocumentSlice
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.connections import (
     MAX_RESOURCES,
@@ -234,6 +235,8 @@ async def find_connection_evidence(
     lang: TutorLang,
     search: SearchService,
     background_tasks: BackgroundTasks,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> ConnectionEvidenceResponse:
     """
     The resources for one idea. Without a search result there is nothing to judge
@@ -261,6 +264,7 @@ async def find_connection_evidence(
                 "resource": resource_blocks(candidates),
             },
             {"count": len(candidates)},
+            impact_attribution=impact_attribution,
         )
     except LLM_FAILURES:
         logger.warning("tutor_connection_evidence_unchecked idea=%s", idea.id)

@@ -1,8 +1,10 @@
 import unittest
 from unittest import mock
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.models import ExtractorOutput, ExtractorOutputList
 from src.app.tutor.services import extractor
 from src.main import app
@@ -40,12 +42,20 @@ class TestExtractFilesSummaries(unittest.IsolatedAsyncioTestCase):
 
     async def test_returns_public_model(self):
         model, structured = self._mock_model(output=_llm_output())
+        attribution = ImpactAttribution(principal_kind="guest", welearn_user_id=uuid4())
 
         with mock.patch.object(extractor.tutor, "chat_model", model):
-            result = await extractor.extract_files_summaries("doc A", "en")
+            result = await extractor.extract_files_summaries(
+                "doc A", "en", impact_attribution=attribution
+            )
 
         model.with_structured_output.assert_called_once_with(extractor._Extracts)
         structured.ainvoke.assert_awaited_once()
+        metadata = structured.ainvoke.await_args.kwargs["config"]["metadata"]
+        self.assertEqual(metadata["welearn_user_id"], str(attribution.welearn_user_id))
+        self.assertEqual(metadata["principal_kind"], "guest")
+        self.assertEqual(metadata["operation"], "extract_files_summaries")
+        self.assertEqual(metadata["lang"], "en")
         self.assertEqual(
             result,
             ExtractorOutputList(
@@ -130,7 +140,11 @@ class TestFilesContentRoute(unittest.TestCase):
                 ]
             },
         )
-        extract.assert_awaited_once_with("doc A__DOCUMENT_SEPARATOR__doc B", "fr")
+        extract.assert_awaited_once_with(
+            "doc A__DOCUMENT_SEPARATOR__doc B",
+            "fr",
+            impact_attribution=ImpactAttribution(principal_kind="unattributed"),
+        )
 
 
 class TestTruncateDocuments(unittest.TestCase):

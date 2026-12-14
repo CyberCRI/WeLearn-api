@@ -1,16 +1,95 @@
 """apply_feedback and the legacy agents (tutor.py and agents.py are omitted from coverage)."""
 
 import asyncio
+import unittest
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.runnables import RunnableLambda
 
 from src.app.shared.domain.documents import EnhancedDocumentSlice
-from src.app.tutor.domain.models import ExtractorOutput, SyllabusFeedback
+from src.app.shared.domain.impact_attribution import ImpactAttribution
+from src.app.tutor.domain.models import (
+    ExtractorOutput,
+    SyllabusFeedback,
+    SyllabusResponseAgent,
+    TutorSyllabusRequest,
+)
 from src.app.tutor.services import tutor
 from src.app.tutor.services.agents import FeedbackAgent, SDGExpertAgent
 from src.app.tutor.services.syllabus import HEADINGS
+
+
+class TutorAttributionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_generation_metadata_reaches_single_pass_and_all_legacy_agents(self):
+        content = TutorSyllabusRequest(extracts=[], documents=[], nb_results=1)
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid.uuid4()
+        )
+        settings = MagicMock(ENV="test")
+        for single_pass in (True, False):
+            with (
+                self.subTest(single_pass=single_pass),
+                patch.object(tutor, "chat_model", MagicMock()),
+                patch.object(
+                    tutor,
+                    "generate_syllabus",
+                    new_callable=AsyncMock,
+                    return_value="# T",
+                ) as generate,
+                patch.object(tutor, "UniversityTeacherAgent") as teacher,
+                patch.object(tutor, "SDGExpertAgent") as sdg,
+                patch.object(tutor, "PedagogicalEngineerAgent") as engineer,
+            ):
+                settings.TUTOR_SINGLE_PASS = single_pass
+                teacher.return_value.generate = AsyncMock(
+                    return_value=SyllabusResponseAgent(content="# T")
+                )
+                sdg.return_value.enhance = AsyncMock(
+                    return_value=SyllabusResponseAgent(content="# T")
+                )
+                engineer.return_value.refine = AsyncMock(
+                    return_value=SyllabusResponseAgent(content="# T")
+                )
+                await tutor.tutor_manager(
+                    content,
+                    "en",
+                    settings,
+                    trace_context={"endpoint": "/tutor/syllabus"},
+                    impact_attribution=attribution,
+                )
+                metadata_list = (
+                    [generate.await_args.args[3]["metadata"]]
+                    if single_pass
+                    else [
+                        agent.call_args.kwargs["trace_metadata"]
+                        for agent in (teacher, sdg, engineer)
+                    ]
+                )
+                for metadata in metadata_list:
+                    self.assertEqual(
+                        metadata["welearn_user_id"], str(attribution.welearn_user_id)
+                    )
+                    self.assertEqual(metadata["principal_kind"], "account")
+                    self.assertEqual(metadata["endpoint"], "/tutor/syllabus")
+                    self.assertEqual(metadata["language"], "en")
+
+    async def test_unattributed_feedback_does_not_keep_stale_identity(self):
+        agent = MagicMock(apply=AsyncMock(return_value="# T"))
+        with (
+            patch.object(tutor, "chat_model", MagicMock()),
+            patch.object(tutor, "FeedbackAgent", return_value=agent) as factory,
+        ):
+            result = await tutor.apply_feedback(
+                make_feedback("# T"),
+                MagicMock(ENV="test"),
+                trace_context={"welearn_user_id": "stale", "principal_kind": "account"},
+                impact_attribution=ImpactAttribution(principal_kind="unattributed"),
+            )
+        self.assertEqual(result, "# T")
+        metadata = factory.call_args.kwargs["trace_metadata"]
+        self.assertEqual(metadata["principal_kind"], "unattributed")
+        self.assertNotIn("welearn_user_id", metadata)
 
 
 def make_doc(title: str, url: str) -> EnhancedDocumentSlice:

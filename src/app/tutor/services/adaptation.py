@@ -21,6 +21,7 @@ from typing import Literal
 from langsmith import traceable
 
 from src.app.shared.domain.documents import EnhancedDocumentSlice
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.adaptation import (
     AdaptationAnswer,
@@ -420,6 +421,8 @@ async def propose(
     resources: list[RoledResource],
     lang: TutorLang,
     problems: list[str] | None = None,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> AdaptationProposal:
     """One proposal. Raises UnusableLLMOutputError when none can be used after a retry."""
     data: dict = {
@@ -445,6 +448,7 @@ async def propose(
             "has_problems": bool(problems),
         },
         is_usable=usable,
+        impact_attribution=impact_attribution,
     )
     return to_proposal(answer, course, connection, resources)  # type: ignore[return-value]
 
@@ -454,6 +458,8 @@ async def check(
     proposal: AdaptationProposal,
     resources: list[RoledResource],
     lang: TutorLang,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> Verification | None:
     """The check of a proposal's claims; None when it could not be made."""
     change = f"{proposal.suggested} {proposal.why}"
@@ -468,6 +474,7 @@ async def check(
                 "resource": resource_blocks(resources),
             },
             {"count": len(resources)},
+            impact_attribution=impact_attribution,
         )
     except LLM_FAILURES:
         logger.warning("tutor_adaptation_unchecked")
@@ -477,7 +484,11 @@ async def check(
 
 @traceable(name="Tutor adaptation")
 async def adapt_course(
-    course: ConfirmedCourse, connection: ChosenConnection, lang: TutorLang
+    course: ConfirmedCourse,
+    connection: ChosenConnection,
+    lang: TutorLang,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> AdaptationProposal:
     """
     One checked change for the connection. Raises UnusableLLMOutputError when no proposal
@@ -492,13 +503,17 @@ async def adapt_course(
     without content (`tutor_adaptation_done`), to measure how often each step runs.
     """
     resources = roled_resources(connection)
-    proposal = await propose(course, connection, resources, lang)
+    proposal = await propose(
+        course, connection, resources, lang, impact_attribution=impact_attribution
+    )
     calls = 1
     if not proposal.resources:
         _log_adaptation(calls, proposal)
         return proposal
 
-    verification = await check(course, proposal, resources, lang)
+    verification = await check(
+        course, proposal, resources, lang, impact_attribution=impact_attribution
+    )
     calls += 1
     first_problems = len(verification.problems) if verification else None
     # would a wrong claim or a forced change alone have asked again? (for the log)
@@ -511,14 +526,21 @@ async def adapt_course(
         is_redone = True
         try:
             second = await propose(
-                course, connection, resources, lang, verification.problems
+                course,
+                connection,
+                resources,
+                lang,
+                verification.problems,
+                impact_attribution=impact_attribution,
             )
         except LLM_FAILURES:
             second = None
         calls += 1
         second_check = None
         if second:
-            second_check = await check(course, second, resources, lang)
+            second_check = await check(
+                course, second, resources, lang, impact_attribution=impact_attribution
+            )
             calls += 1
         if second and second_check:
             proposal, verification = second, second_check

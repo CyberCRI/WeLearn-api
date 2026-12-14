@@ -1,6 +1,7 @@
 from langchain_core.runnables import RunnableConfig
 
 from src.app.core.config import Settings
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI as ChatMistralAI
 from src.app.shared.utils.utils import extract_doc_info
 from src.app.tutor.domain.models import (
@@ -52,6 +53,8 @@ async def tutor_manager(
     lang: str,
     settings: Settings,
     trace_context: dict | None = None,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> list[SyllabusResponseAgent]:
     formatted_content = MessageWithResources(
         lang=lang,
@@ -84,6 +87,10 @@ async def tutor_manager(
         endpoint = trace_context.get("endpoint")
         if endpoint:
             base_tags.append(f"endpoint:{endpoint}")
+
+    if impact_attribution is not None:
+        base_metadata.pop("welearn_user_id", None)
+        base_metadata.update(impact_attribution.trace_metadata())
 
     if settings.TUTOR_SINGLE_PASS:
         content_md = await generate_syllabus(
@@ -139,7 +146,11 @@ async def tutor_manager(
 
 
 async def apply_feedback(
-    body: SyllabusFeedback, settings: Settings, trace_context: dict | None = None
+    body: SyllabusFeedback,
+    settings: Settings,
+    trace_context: dict | None = None,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> str:
     """Apply the teacher's feedback to the syllabus body; references are rebuilt."""
     if chat_model is None:
@@ -153,16 +164,20 @@ async def apply_feedback(
     tags = ["welearn", "tutor", "syllabus"]
     if trace_context and trace_context.get("endpoint"):
         tags.append(f"endpoint:{trace_context['endpoint']}")
+    metadata = {
+        "component": "tutor_syllabus",
+        "environment": settings.ENV,
+        "language": lang,
+        **(trace_context or {}),
+    }
+    if impact_attribution is not None:
+        metadata.pop("welearn_user_id", None)
+        metadata.update(impact_attribution.trace_metadata())
     agent = FeedbackAgent(
         chat_model,
         GREENCOMP_COMPETENCIES,
         trace_tags=tags,
-        trace_metadata={
-            "component": "tutor_syllabus",
-            "environment": settings.ENV,
-            "language": lang,
-            **(trace_context or {}),
-        },
+        trace_metadata=metadata,
     )
     new_body = trim_chatter(
         await agent.apply(syllabus_body, body.feedback, body.extracts)

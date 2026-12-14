@@ -187,8 +187,15 @@ first-login access date to Keycloak.
 Both chat endpoints (`/qna/chat/agent` and `/qna/chat/agent_stream`) resolve this
 identity before model execution and propagate it to individual model-run metadata
 alongside `ecologits`, independently of thread ownership. Streaming carries the
-resolved identity through the response generator. Tutor propagation is not yet
-implemented, and historical traces are not backfilled.
+resolved identity through the response generator.
+
+LangChain tutor routes (`/tutor/files/content`, `/tutor/syllabus`,
+`/tutor/syllabus/feedback`, and `/tutor/course/*`) also resolve identity once per
+request and pass it explicitly to each model call. Attribution stays the same
+across structured-output retries, multi-part course reading, adaptation proposals
+and their verification calls, and all legacy syllabus agents. Prompt, language
+and operation metadata are preserved. Identity is not stored on the shared model.
+BAML routes remain excluded, and historical traces are not backfilled.
 
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:

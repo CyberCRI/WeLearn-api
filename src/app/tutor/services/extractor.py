@@ -3,6 +3,7 @@ from langchain_mistralai import ChatMistralAI  # type: ignore
 from langsmith import traceable
 from pydantic import BaseModel
 
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.models import ExtractorOutput, ExtractorOutputList, TutorLang
@@ -82,7 +83,10 @@ def build_extractor_messages(documents: str, lang: TutorLang) -> list[tuple[str,
 
 @traceable(name="Tutor documents summarization")
 async def extract_files_summaries(
-    documents: str, lang: TutorLang
+    documents: str,
+    lang: TutorLang,
+    *,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> ExtractorOutputList:
     """Summarize each document and extract its main themes."""
     model = await _get_model()
@@ -95,6 +99,7 @@ async def extract_files_summaries(
             "lang": lang,
             "schema": _Extracts.__name__,
             "input_chars": len(documents),
+            **(impact_attribution.trace_metadata() if impact_attribution else {}),
         },
     }
 

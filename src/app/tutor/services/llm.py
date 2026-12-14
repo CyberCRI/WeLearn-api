@@ -28,6 +28,7 @@ from langsmith import traceable
 from pydantic import BaseModel, ValidationError
 
 from src.app.shared.domain.exceptions import LLMUnavailableError, UnusableLLMOutputError
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.tutor.domain.models import TutorLang
@@ -194,6 +195,7 @@ async def structured_call(
     variables: Mapping[str, object] | None = None,
     *,
     is_usable: Callable[[T], bool] | None = None,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> T:
     """
     Run the prompt `prompt_name` in `lang` and return its answer as `schema`.
@@ -216,6 +218,7 @@ async def structured_call(
             "lang": lang,
             "prompt_version": prompt_version(prompt_name),
             "schema": schema.__name__,
+            **(impact_attribution.trace_metadata() if impact_attribution else {}),
         },
     }
 

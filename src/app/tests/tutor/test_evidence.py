@@ -8,6 +8,7 @@ from src.app.shared.domain.documents import (
     EnhancedDocumentSlicePayloadModel,
 )
 from src.app.shared.domain.exceptions import LLMUnavailableError, UnusableLLMOutputError
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.connections import (
     MAX_RESOURCE_CHARS,
     ConfirmedCourse,
@@ -544,6 +545,9 @@ class FindConnectionEvidenceTests(unittest.IsolatedAsyncioTestCase):
         return search, llm
 
     async def test_judges_the_candidates_with_the_course_and_the_idea(self):
+        attribution = ImpactAttribution(
+            principal_kind="guest", welearn_user_id=uuid.uuid4()
+        )
         call = mock.AsyncMock(
             return_value=selection(
                 item(1, "Le PIB ignore la dégradation des ressources naturelles.")
@@ -552,7 +556,12 @@ class FindConnectionEvidenceTests(unittest.IsolatedAsyncioTestCase):
         search, llm = self._patch(self.CANDIDATES, call)
         with search, llm:
             result = await find_connection_evidence(
-                COURSE, IDEA, "fr", mock.MagicMock(), mock.MagicMock()
+                COURSE,
+                IDEA,
+                "fr",
+                mock.MagicMock(),
+                mock.MagicMock(),
+                impact_attribution=attribution,
             )
 
         self.assertEqual(result.status, "supported")
@@ -562,6 +571,7 @@ class FindConnectionEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["idea"], idea_block(IDEA))
         self.assertEqual(data["resource"], resource_blocks(self.CANDIDATES))
         self.assertEqual(variables, {"count": 1})
+        self.assertIs(call.await_args.kwargs["impact_attribution"], attribution)
 
     async def test_nothing_found_is_unsupported_without_a_judgement(self):
         call = mock.AsyncMock()

@@ -7,6 +7,7 @@ from src.app.shared.domain.documents import (
     EnhancedDocumentSlicePayloadModel,
 )
 from src.app.shared.domain.exceptions import LLMUnavailableError, UnusableLLMOutputError
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tutor.domain.adaptation import (
     AdaptationAnswer,
     AdaptationResource,
@@ -533,10 +534,12 @@ class AdaptCourseTests(unittest.IsolatedAsyncioTestCase):
         "problem": "Non établi.",
     }
 
-    async def run_with(self, *answers, chosen=None):
+    async def run_with(self, *answers, chosen=None, attribution=None):
         call = mock.AsyncMock(side_effect=list(answers))
         with mock.patch.object(adaptation, "structured_call", new=call):
-            result = await adapt_course(COURSE, chosen or connection(), "fr")
+            result = await adapt_course(
+                COURSE, chosen or connection(), "fr", impact_attribution=attribution
+            )
         return result, call
 
     async def test_a_clean_check_keeps_the_first_proposal(self):
@@ -560,14 +563,24 @@ class AdaptCourseTests(unittest.IsolatedAsyncioTestCase):
     async def test_problems_ask_again_once_and_the_checked_second_replaces_the_first(
         self,
     ):
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid.uuid4()
+        )
         result, call = await self.run_with(
             self.GOOD,
             self.verification(self.WRONG_CLAIM),
             self.SECOND,
             self.verification(),
+            attribution=attribution,
         )
 
         self.assertEqual(call.await_count, 4)
+        self.assertTrue(
+            all(
+                c.kwargs["impact_attribution"] is attribution
+                for c in call.await_args_list
+            )
+        )
         _, _, _, data, variables = call.await_args_list[2].args
         self.assertEqual(data["problems"], "- Non établi.")
         self.assertTrue(variables["has_problems"])
