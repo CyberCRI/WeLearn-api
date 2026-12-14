@@ -51,7 +51,7 @@ Sources: [typed contract](../src/app/shared/domain/impact_attribution.py),
 
 The [ingestion models](../src/app/environmental_impact/domain/models.py) and
 [normalizer](../src/app/environmental_impact/services/normalization.py) define a
-pure, SDK-independent boundary for the future importer. They do not fetch traces,
+pure, SDK-independent boundary for the importer. They do not fetch traces,
 persist data, aggregate totals or schedule jobs.
 
 The caller supplies trusted `ImpactSource` configuration (project UUID,
@@ -124,7 +124,7 @@ async with LangSmithImpactReader(
 ) as reader:
     async for run in reader.read_window(window):
         normalized = normalize_impact_run(run, source=approved_source)
-        # Persistence and checkpoint management belong to the next part.
+        # The synchronization service handles persistence and checkpoints.
 ```
 
 Queries use the v2 `runs.query` API with a fixed project UUID and `run_type="LLM"`.
@@ -154,14 +154,14 @@ Pages contain at most 500 records, but there is no total-result or page cap.
 Cursors are followed explicitly, including after an empty intermediate page;
 the SDK's automatic iterator would stop on such a page. Repeated cursors raise
 `pagination_cycle`. Consuming only part of the iterator, or receiving an error
-after earlier pages, is **not** successful completion of the window. The future
-worker must leave its checkpoint unchanged in those cases and safely replay.
+after earlier pages, is **not** successful completion of the window. The
+worker leaves its checkpoint unchanged in those cases and safely replays.
 
 Each request has a 30-second timeout and at most three attempts. Connection
 failures, timeouts, HTTP 408/409/429 and 5xx responses get exponential backoff
 with jitter. `Retry-After` seconds and HTTP dates are respected, and
 `x-should-retry: false` stops retries. If the requested wait exceeds 60 seconds,
-the read fails rather than retrying early; the future worker must reschedule.
+the read fails rather than retrying early; a later job must retry.
 Authentication/permission/configuration errors, redirects and malformed
 responses fail immediately. A failed query never becomes an empty successful
 result. Exceptions/logs expose bounded `ImpactReadError.code` values, not
@@ -183,6 +183,134 @@ Run the reader and normalization fixtures without contacting LangSmith:
 ```bash
 poetry run pytest src/app/tests/environmental_impact -q --no-cov
 ```
+
+### Resumable synchronization (Step 2, part 4)
+
+The [service](../src/app/environmental_impact/services/synchronization.py) and
+[PostgreSQL store](../src/app/environmental_impact/infra/impact_store.py) consume
+the entire reader window in batches of 500 (configurable from 1 to 1000).
+One ledger row represents one model-run UUID, including distinct retry runs;
+replays update a row, never add its impacts a second time. Corrected available
+bounds replace previous bounds, retaining decimal precision and the original
+`first_ingested_at`; every replay explicitly refreshes `last_ingested_at`.
+
+The first incremental window starts at the approved tracking start. Subsequent
+windows start at `max(tracking_start, processed_through - 15 minutes)`, with a
+fixed exclusive end of job start minus two minutes. These defaults allow for
+ordinary delivery lag, **not** unlimited historical corrections. The checkpoint
+advances only after the iterator ends and every batch commits. Earlier committed
+batches survive a failure and are safe to replay. An empty successful read records
+progress, not proof of zero cost; an identical boundary returns `no_work` without
+refreshing success timestamps. Naive or backward clock boundaries fail.
+
+Each environment is protected by a PostgreSQL session advisory lock held on one
+connection across the short batch transactions. A concurrent worker exits with
+`source_locked` without changing the active worker's status. No transaction
+remains open while awaiting LangSmith. The worker connection explicitly uses
+READ COMMITTED transactions, including when a caller's engine defaults to
+autocommit. **Use a direct connection or session
+pooling, never transaction-mode PgBouncer**: session locks require a stable
+PostgreSQL backend. A lost connection is never replaced just to record failure
+without the lock.
+
+The worker reflects migrated tables with SQLAlchemy Core because the API's
+currently pinned database package does not export the new ORM models. It creates
+no application tables and adds no dependency. Deploy database migration `1_7_0`
+first; missing tables/required columns fail as `schema_unavailable`.
+The job role needs schema/table inspection, SELECT on `inferred_user`, the
+UPDATE privilege required for `FOR KEY SHARE`, and SELECT/INSERT/UPDATE on both
+impact tables. It needs no user creation/deletion permission.
+The endpoint/project/environment binding and tracking start must exactly match
+the existing source state; changing configuration does not relabel old rows.
+One endpoint/project pair cannot be assigned to two environments.
+
+Identity and correction rules:
+
+- Resolve only existing users, locking them before ledger rows to avoid a
+  deletion race. Never create a user. Keep account, guest and unattributed
+  histories separate; do not promote historical guest runs.
+- Unknown users retain estimates and principal kind with a null DB link.
+  Deletion clears the link through `ON DELETE SET NULL`; neither previously
+  unknown nor deleted links are automatically restored on replay. No separate
+  original UUID or UUID hash is retained. Once unlinked, only the retained
+  principal kind, not the erased original UUID, can be compared on replay.
+- Missing/invalid attribution and unavailable estimates can become valid.
+  A change to valid principal kind/linked UUID, incompatible run provenance,
+  normalization-version downgrade, or loss of an available metric fails the
+  **whole window**, preserving the previous row and checkpoint. The current
+  batch rolls back; earlier committed batches remain. There is no force-overwrite
+  switch: investigate/correct the source and retry through an approved process.
+- Unsupported provider/operation exclusions are counted and logged. Malformed,
+  incomplete or otherwise rejected in-scope runs fail the window, not disappear
+  as successful ingestion. A previously accepted run becoming unsupported also
+  fails. Missing attribution/metrics remain explicit ledger statuses.
+
+The [one-shot command](../src/app/environmental_impact/sync.py) owns and closes
+its reader and SQLAlchemy engine. Run it from the API repository, injecting
+`IMPACT_DATABASE_URL` and `IMPACT_LANGSMITH_API_KEY` from the approved secret
+manager. The database URL accepts `postgresql://` or `postgresql+psycopg://`;
+both use the installed psycopg 3 driver. Use a project-scoped read-only
+LangSmith key, not the tracing write key. No secrets belong in arguments,
+shell history or checked-in configuration.
+
+```bash
+poetry run python -m src.app.environmental_impact.sync \
+  --environment staging \
+  --endpoint https://eu.api.smith.langchain.com \
+  --project-id 11111111-2222-4333-8444-555555555555 \
+  --tracking-start 2026-12-01T00:00:00Z
+```
+
+Replace the example UUID and timestamp with the approved source and cutoff.
+Optional flags: `--workspace-id`, `--overlap-minutes`, `--settlement-minutes`,
+`--batch-size`. The worker deliberately disables `.env` loading and does not
+instantiate application Settings or infer credentials/project from tracing.
+Do not enable SDK/SQL debug logging. Standard output contains a JSON result with
+window, checkpoint and fetched/inserted/updated/unchanged/rejected/unlinked
+counters; `unlinked` counts account/guest observations with no DB link and may
+overlap the write counters. These are per-attempt observations, not distinct-user
+counts or cost totals. Logs on failure include counters for committed batches,
+not rolled-back writes. Standard error reports bounded failure codes; exit 75
+means lock contention, 1 means another failure, 2 means invalid argparse syntax.
+`--help` requires no credentials or connections.
+
+For deeper reconciliation, run the same command with `--reconcile-days 7` to
+re-read the last seven days ending at the committed incremental checkpoint,
+clamped to coverage start. Alternatively pass both `--reconcile-from` and
+`--reconcile-before` as aware timestamps for an explicit historical half-open
+window within committed coverage. These modes are mutually exclusive and require
+an initial successful incremental sync. Only a completely successful historical
+window updates `reconciled_from`/`reconciled_through`; reconciliation never
+advances `processed_through`. `last_success_at` describes the latest successful
+job of either mode, not the age of the incremental boundary. Retention gaps and
+corrections older than the reconciliation window still require an approved
+historical run and retained LangSmith traces.
+
+Read/normalization/database failures and cancellation preserve the prior
+checkpoint and success timestamp. If failure status cannot be saved, the job
+still fails and logs `impact_sync_failure_state_unavailable`; status may remain
+`running`. Unexpected process death can likewise leave `running`; the session
+lock is released when its PostgreSQL connection dies, allowing safe replay.
+If unlocking fails after successful ingestion, the connection is invalidated and
+the command reports `lock_release_failed`; already committed progress is retained.
+The ledger can contain partial, already committed progress beyond the checkpoint;
+do not expose it as a complete cumulative total without the coverage state.
+Scheduling, retry policy/alerts, totals queries and the frontend remain later
+parts; this command is not registered at FastAPI startup.
+
+The synchronization tests require an explicitly configured disposable PostgreSQL
+server (`WELEARN_TEST_POSTGRES_URL`, with CREATEDB). Each test creates and removes
+its own UUID-named database; application DB settings and `.env` are never used as
+the test database destination. CI provides PostgreSQL 16 so these checks run,
+not skip. Without that explicit variable, PostgreSQL tests skip, while command,
+reader and normalization fixtures remain offline.
+The [SQL fixture](../src/app/tests/environmental_impact/fixtures/impact_schema_1_7_0.sql)
+is frozen PostgreSQL DDL generated from `welearn-database` migration `1_7_0`, not a
+runtime ORM model. Before refreshing it, generate only `upgrade()` through
+Alembic `MigrationContext.configure(dialect_name="postgresql", opts={"as_sql":
+True, "output_buffer": output})` and `Operations.context(context)`, without
+running the database package's `env.py`; compare output ignoring trailing
+whitespace. Its parity with the canonical migration was verified locally.
 
 ## Covered requests
 

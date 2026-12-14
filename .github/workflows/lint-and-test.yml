@@ -13,10 +13,21 @@ jobs:
     container: python:3.14-slim
     permissions:
       contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: impact_test_only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       POETRY_VERSION: 2.5.1
       POETRY_CACHE_DIR: /tmp/poetry-cache
       POETRY_NO_INTERACTION: 1
+      WELEARN_TEST_POSTGRES_URL: postgresql+psycopg://postgres:impact_test_only@postgres:5432/postgres
     steps:
       - name: Install system packages
         run: apt-get update && apt-get install -y --no-install-recommends make git
