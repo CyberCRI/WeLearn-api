@@ -1,10 +1,16 @@
+import asyncio
+import json
 import time
 import uuid
 from unittest import TestCase
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+from ecologits.estimations import text_impacts
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from langchain_core.tracers.langchain import LangChainTracer
+from pydantic import SecretStr
 
 from src.app.baml_client.async_client import types
 from src.app.core.config import settings
@@ -21,6 +27,8 @@ from src.app.shared.domain.exceptions import (
     UnusableReadingError,
 )
 from src.app.shared.domain.impact_attribution import ImpactAttribution
+from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI
+from src.app.shared.utils.dependencies import get_settings
 from src.app.tests.user.guest_usage_db import (
     guest_left,
     guest_refusals,
@@ -122,6 +130,272 @@ class TutorApiTestCase(TestCase):
         )
         self.resolve_attribution = attribution_patch.start()
         self.addCleanup(attribution_patch.stop)
+
+
+class TestTutorCompletedTraces(TutorApiTestCase):
+    def test_all_langchain_routes_complete_attributed_model_runs_without_changing_responses(
+        self,
+    ):
+        counts = {}
+        quote = "Ecosystems depend on clean water and healthy soil."
+        document = make_document()
+        document.payload.slice_content = quote
+        answers = {
+            "_Extracts": {"extracts": [{"summary": "Ecology", "themes": []}]},
+            "CourseReading": {"title": "Ecology", "topics": [{"title": "Ecosystems"}]},
+            "CourseOutline": {"summary": "More on ecosystems.", "topics": []},
+            "IdeasAnswer": {"ideas": [], "none_reason": "No useful connection."},
+            "SelectionAnswer": {"keep": False},
+            "AdaptationAnswer": {
+                "kind": "teaching",
+                "suggested": "Discuss how ecosystems depend on clean water and healthy soil.",
+                "why": "Students connect ecosystems to environmental protection.",
+                "documents": [1],
+                "evidence": [{"document": 1, "quote": quote}],
+                "support": "strong",
+            },
+            "DraftSyllabus": {
+                "course_title": "Ecology",
+                "description": "An introduction to ecosystems.",
+                "objectives": ["Understand ecosystems"],
+                "outcomes": [
+                    {"text": "Analyze an ecosystem", "objective_numbers": [1]}
+                ],
+                "competencies": [],
+                "assessment": [],
+                "schedule": [],
+            },
+        }
+
+        def provider_response(request):
+            body = json.loads(request.content)
+            message = {
+                "role": "assistant",
+                "content": "# Ecology\n\nA course on ecosystems.",
+            }
+            if body.get("tools"):
+                name = body["tools"][0]["function"]["name"]
+                counts[name] = counts.get(name, 0) + 1
+                if name == "VerificationAnswer":
+                    answer = {
+                        "claims": [],
+                        "fit": "forced" if counts[name] == 1 else "genuine",
+                        "fit_problem": "Explain the connection more directly.",
+                    }
+                else:
+                    answer = answers[name]
+                message = {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "123456789",
+                            "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(answer)},
+                        }
+                    ],
+                }
+            return httpx.Response(
+                200,
+                json={
+                    "model": "mistral-small-latest",
+                    "choices": [
+                        {
+                            "message": message,
+                            "finish_reason": (
+                                "tool_calls" if body.get("tools") else "stop"
+                            ),
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 3,
+                        "total_tokens": 13,
+                    },
+                },
+            )
+
+        transport = httpx.MockTransport(provider_response)
+        client = httpx.Client(base_url="https://example.invalid", transport=transport)
+        self.addCleanup(client.close)
+        async_client = httpx.AsyncClient(
+            base_url="https://example.invalid", transport=transport
+        )
+        self.addCleanup(lambda: asyncio.run(async_client.aclose()))
+        tracer = LangChainTracer(client=MagicMock())
+        model = ImpactTrackedChatMistralAI(
+            model_name="mistral-small-latest",
+            api_key=SecretStr("test-key"),
+            client=client,
+            async_client=async_client,
+            metadata={"existing": "kept"},
+        )
+        course = {"title": "Ecology", "topics": [{"title": "Ecosystems"}]}
+        syllabus = {
+            "extracts": [],
+            "documents": [],
+            "nb_results": 1,
+            "course_title": "Ecology",
+        }
+        cases = [
+            (
+                "/files/content",
+                {"files": {"files": ("course.txt", b"Ecology", "text/plain")}},
+                True,
+                1,
+            ),
+            (
+                "/course/read",
+                {"files": {"file": ("course.txt", b"Ecology", "text/plain")}},
+                True,
+                2,
+            ),
+            ("/course/connection_ideas", {"json": {"course": course}}, True, 1),
+            (
+                "/course/connection_evidence",
+                {
+                    "json": {
+                        "course": course,
+                        "idea": {
+                            "id": "idea-1",
+                            "title": "Ecosystems",
+                            "anchor": None,
+                            "anchor_label": None,
+                            "why": "Consider environmental impacts.",
+                            "use": None,
+                            "queries": ["ecosystems"],
+                        },
+                    }
+                },
+                True,
+                1,
+            ),
+            (
+                "/course/adaptation",
+                {
+                    "json": {
+                        "course": course,
+                        "connection": {
+                            "title": "Ecosystems",
+                            "anchor": None,
+                            "why": "Consider environmental impacts.",
+                            "resources": [
+                                {
+                                    "document": document.model_dump(mode="json"),
+                                    "usefulness": "Explains ecosystems.",
+                                    "evidence": quote,
+                                }
+                            ],
+                        },
+                    }
+                },
+                True,
+                4,
+            ),
+            ("/syllabus", {"json": syllabus}, True, 1),
+            ("/syllabus", {"json": syllabus}, False, 3),
+            (
+                "/syllabus/feedback",
+                {
+                    "json": {
+                        "syllabus": [
+                            {
+                                "content": "# Ecology\n\n## 1. Course Description\nEcology"
+                            }
+                        ],
+                        "extracts": [],
+                        "documents": [],
+                        "feedback": "Add an activity.",
+                    }
+                },
+                True,
+                1,
+            ),
+        ]
+        responses = {}
+        with (
+            patch.dict(app.dependency_overrides, {get_settings: lambda: settings}),
+            patch("src.app.tutor.services.tutor.chat_model", model),
+            patch(
+                "src.app.tutor.services.evidence.search_candidates",
+                new_callable=AsyncMock,
+                return_value=[document],
+            ),
+            patch(
+                f"{ROUTER}.get_files_content",
+                new_callable=AsyncMock,
+                return_value=["Ecology\n" + "x" * 60_000],
+            ),
+            patch(
+                "src.app.shared.infra.llm_impact.text_impacts", wraps=text_impacts
+            ) as estimator,
+        ):
+            for tracing in (True, False):
+                model.callbacks = [tracer] if tracing else []
+                for kind in ("account", "guest", "unattributed"):
+                    attribution = ImpactAttribution(
+                        principal_kind=kind,
+                        welearn_user_id=(
+                            uuid.uuid4() if kind != "unattributed" else None
+                        ),
+                    )
+                    self.resolve_attribution.return_value = attribution
+                    for endpoint, kwargs, single_pass, expected_calls in cases:
+                        with (
+                            self.subTest(
+                                tracing=tracing,
+                                kind=kind,
+                                endpoint=endpoint,
+                                single_pass=single_pass,
+                            ),
+                            patch.object(settings, "TUTOR_SINGLE_PASS", single_pass),
+                        ):
+                            counts.clear()
+                            tracer.client.reset_mock()
+                            estimator.reset_mock()
+                            self.resolve_attribution.reset_mock()
+                            response = self.client.post(
+                                f"{BASE}{endpoint}", headers=HEADERS, **kwargs
+                            )
+                            self.assertEqual(response.status_code, 200, response.text)
+                            self.resolve_attribution.assert_awaited_once()
+                            self.assertNotIn("welearn_user_id", response.text)
+                            self.assertNotIn("principal_kind", response.text)
+                            key = (endpoint, single_pass)
+                            if key not in responses:
+                                responses[key] = response.json()
+                            self.assertEqual(response.json(), responses[key])
+                            updates = [
+                                call.kwargs
+                                for call in tracer.client.update_run.call_args_list
+                                if call.kwargs["run_type"] == "llm"
+                            ]
+                            self.assertEqual(
+                                len(updates), expected_calls if tracing else 0
+                            )
+                            self.assertEqual(
+                                estimator.call_count, expected_calls if tracing else 0
+                            )
+                            for update in updates:
+                                self.assertIsNotNone(update["end_time"])
+                                self.assertIsNone(update["error"])
+                                metadata = update["extra"]["metadata"]
+                                self.assertEqual(metadata["existing"], "kept")
+                                self.assertEqual(metadata["principal_kind"], kind)
+                                if attribution.welearn_user_id is None:
+                                    self.assertNotIn("welearn_user_id", metadata)
+                                else:
+                                    self.assertEqual(
+                                        metadata["welearn_user_id"],
+                                        str(attribution.welearn_user_id),
+                                    )
+                                self.assertGreater(
+                                    metadata["ecologits"]["energy"]["value"], 0
+                                )
+                                self.assertEqual(
+                                    metadata["ecologits"]["energy"]["unit"], "kWh"
+                                )
+                                self.assertNotIn("ecologits", update["outputs"])
 
 
 class TestMasFilesContent(TutorApiTestCase):

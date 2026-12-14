@@ -197,6 +197,37 @@ and their verification calls, and all legacy syllabus agents. Prompt, language
 and operation metadata are preserved. Identity is not stored on the shared model.
 BAML routes remain excluded, and historical traces are not backfilled.
 
+#### Verifying attribution on completed traces
+
+Run the mocked-provider trace checks locally (no model or LangSmith requests):
+
+```bash
+poetry run pytest src/app/tests/shared/test_llm_impact.py src/app/tests/tutor/test_tutor_api.py -q --no-cov
+```
+
+These tests inspect the serialized LangSmith model-run completion updates, not
+only parent traces or invocation configs. They cover both chat response modes,
+every covered tutor route (including legacy syllabus agents), account/guest/
+unattributed identities, structured-output retries, multi-part reading,
+adaptation re-proposals and verification, and concurrent requests. Tutor response
+payloads are compared with tracing enabled and disabled; disabled tracing must
+not calculate EcoLogits estimates.
+
+A live LangSmith inspection remains a separate deployment acceptance check; the
+test suite does not upload traces. In an explicitly approved non-production
+project, using synthetic users and course/chat content:
+
+1. Exercise both chat modes and each covered tutor route, including a retry or
+   multi-call flow. Include account, guest and invalid/conflicting identity cases.
+2. Inspect **each completed model child run**: `extra.metadata` must contain the
+   expected `principal_kind`, the correct UUID string only when attributed, and
+   `ecologits` (or its explicit estimation error). Existing prompt, language and
+   operation metadata must remain present where applicable.
+3. Run two users concurrently and confirm each model child retains its own user
+   ID. Do not aggregate parent operations as additional model calls.
+4. Confirm normal responses, thread access and guest quota behavior, then disable
+   tracing and confirm requests still succeed without environmental estimation.
+
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:
 

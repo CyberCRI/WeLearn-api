@@ -100,12 +100,32 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(impacts["energy"]["unit"], "kWh")
         self.assertEqual(impacts["gwp"]["unit"], "kgCO2eq")
 
+    def completed_model_updates(self):
+        updates = [
+            call.kwargs
+            for call in self.tracer.client.update_run.call_args_list
+            if call.kwargs["run_type"] == "llm"
+        ]
+        self.assertTrue(updates)
+        self.assertEqual(len({update["run_id"] for update in updates}), len(updates))
+        for update in updates:
+            self.assertIsNotNone(update["end_time"])
+            self.assertIsNone(update["error"])
+            impacts = update["extra"]["metadata"]["ecologits"]
+            self.assertGreater(impacts["energy"]["value"], 0)
+            self.assertEqual(impacts["energy"]["unit"], "kWh")
+            self.assertEqual(impacts["gwp"]["unit"], "kgCO2eq")
+            self.assertNotIn("ecologits", update["outputs"])
+        return updates
+
     def test_invoke_records_impact_on_model_run(self):
         response = self.model.invoke("hello", config=self.config)
         self.assertEqual(response.content, "hello")
         self.assert_estimate()
 
     async def test_chat_attribution_and_estimate_on_model_run(self):
+        self.start_patch.stop()
+        self.end_patch.stop()
         chat = AbstractChat()
         chat.agent_executor = create_agent(
             model=self.model, tools=[], checkpointer=InMemorySaver()
@@ -115,7 +135,7 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         for streamed in (False, True):
             for kind in ("account", "guest", "unattributed"):
                 with self.subTest(streamed=streamed, kind=kind):
-                    self.end.reset_mock()
+                    self.tracer.client.reset_mock()
                     attribution = ImpactAttribution(
                         principal_kind=kind,
                         welearn_user_id=uuid4() if kind != "unattributed" else None,
@@ -142,21 +162,23 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(result["messages"][-1].content, "hello")
 
-                    runs = [call.args[0] for call in self.end.call_args_list]
-                    model_run = next(run for run in runs if run.run_type == "llm")
-                    self.assertEqual(model_run.metadata["owner_user_id"], str(owner))
-                    self.assertEqual(model_run.metadata["existing"], "kept")
-                    self.assertEqual(model_run.metadata["principal_kind"], kind)
+                    updates = self.completed_model_updates()
+                    self.assertEqual(len(updates), 1)
+                    metadata = updates[0]["extra"]["metadata"]
+                    self.assertEqual(metadata["owner_user_id"], str(owner))
+                    self.assertEqual(metadata["existing"], "kept")
+                    self.assertEqual(metadata["principal_kind"], kind)
                     if attribution.welearn_user_id is None:
-                        self.assertNotIn("welearn_user_id", model_run.metadata)
+                        self.assertNotIn("welearn_user_id", metadata)
                     else:
                         self.assertEqual(
-                            model_run.metadata["welearn_user_id"],
+                            metadata["welearn_user_id"],
                             str(attribution.welearn_user_id),
                         )
-                    self.assertIn("energy", model_run.metadata["ecologits"])
 
     async def test_concurrent_chat_streams_keep_their_own_attribution(self):
+        self.start_patch.stop()
+        self.end_patch.stop()
         chat = AbstractChat()
         chat.agent_executor = create_agent(model=self.model, tools=[]).with_config(
             callbacks=[self.tracer]
@@ -165,7 +187,7 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
 
         async def consume(user_id):
             stream = await chat.agent_message(
-                query="hello",
+                query=f"hello {user_id}",
                 streamed_ans=True,
                 owner_user_id=user_id,
                 impact_attribution=ImpactAttribution(
@@ -176,21 +198,24 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
 
         await asyncio.gather(*(consume(user_id) for user_id in users))
 
-        runs = [
-            call.args[0]
-            for call in self.end.call_args_list
-            if call.args[0].run_type == "llm"
-        ]
+        runs = self.completed_model_updates()
         self.assertEqual(len(runs), 2)
         self.assertEqual(
-            {run.metadata["welearn_user_id"] for run in runs},
+            {run["extra"]["metadata"]["welearn_user_id"] for run in runs},
             {str(user_id) for user_id in users},
         )
+        starts = {
+            call.kwargs["id"]: call.kwargs
+            for call in self.tracer.client.create_run.call_args_list
+            if call.kwargs["run_type"] == "llm"
+        }
         for run in runs:
-            self.assertEqual(
-                run.metadata["welearn_user_id"], run.metadata["owner_user_id"]
+            metadata = run["extra"]["metadata"]
+            self.assertEqual(metadata["welearn_user_id"], metadata["owner_user_id"])
+            self.assertIn(
+                metadata["welearn_user_id"],
+                json.dumps(starts[run["run_id"]]["inputs"]),
             )
-            self.assertIn("energy", run.metadata["ecologits"])
 
     async def test_async_invoke_records_impact_on_model_run(self):
         response = await self.model.ainvoke("hello", config=self.config)
@@ -264,8 +289,27 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("src.app.shared.infra.llm_impact.text_impacts")
     async def test_disabled_tracing_does_not_estimate(self, estimator):
-        await self.model.ainvoke("hello")
+        attribution = ImpactAttribution(
+            principal_kind="account", welearn_user_id=uuid4()
+        )
+        chat = AbstractChat()
+        chat.agent_executor = create_agent(model=self.model, tools=[])
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                result = await chat.agent_message(
+                    query="hello",
+                    streamed_ans=streamed,
+                    impact_attribution=attribution,
+                )
+                if streamed:
+                    chunks = [chunk async for chunk in result]
+                    self.assertEqual(
+                        "".join(chunk.get("content", "") for chunk in chunks), "hello"
+                    )
+                else:
+                    self.assertEqual(result["messages"][-1].content, "hello")
         estimator.assert_not_called()
+        self.end.assert_not_called()
 
     @patch.dict(
         "os.environ", {"LANGSMITH_TRACING": "true", "LANGSMITH_TRACING_V2": "true"}
@@ -294,11 +338,33 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(runs[0].id, runs[1].id)
         self.assertTrue(all("energy" in run.metadata["ecologits"] for run in runs))
 
-    async def test_structured_output_records_underlying_model_run(self):
+    async def test_concurrent_tutor_retries_keep_attribution_on_every_completed_model_run(
+        self,
+    ):
         class Answer(BaseModel):
             answer: str
 
-        def tool_response(_request):
+        attributions = {
+            f"request-{kind}": ImpactAttribution(
+                principal_kind=kind,
+                welearn_user_id=uuid4() if kind != "unattributed" else None,
+            )
+            for kind in ("account", "guest", "unattributed")
+        }
+        attempts = dict.fromkeys(attributions, 0)
+        all_started = asyncio.Event()
+
+        async def tool_response(request):
+            body = json.loads(request.content)
+            marker = next(
+                marker
+                for marker in attributions
+                if marker in body["messages"][-1]["content"]
+            )
+            attempts[marker] += 1
+            if all(attempts.values()):
+                all_started.set()
+            await asyncio.wait_for(all_started.wait(), timeout=5)
             return httpx.Response(
                 200,
                 json={
@@ -313,7 +379,15 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
                                         "type": "function",
                                         "function": {
                                             "name": "Answer",
-                                            "arguments": '{"answer": "hello"}',
+                                            "arguments": json.dumps(
+                                                {
+                                                    "answer": (
+                                                        marker
+                                                        if attempts[marker] > 1
+                                                        else None
+                                                    )
+                                                }
+                                            ),
                                         },
                                     }
                                 ],
@@ -339,32 +413,56 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.end_patch.stop()
         self.model.callbacks = [self.tracer]
         self.model.metadata = {"existing": "kept"}
-        attribution = ImpactAttribution(
-            principal_kind="account", welearn_user_id=uuid4()
-        )
         with patch.object(tutor_llm.tutor, "chat_model", self.model):
-            response = await tutor_llm.structured_call(
-                "selection",
-                "en",
-                Answer,
-                {"resource": "hello"},
-                {"count": 1},
-                impact_attribution=attribution,
+            responses = await asyncio.gather(
+                *(
+                    tutor_llm.structured_call(
+                        "selection",
+                        "en",
+                        Answer,
+                        {"resource": marker},
+                        {"count": 1},
+                        impact_attribution=attribution,
+                    )
+                    for marker, attribution in attributions.items()
+                )
             )
-        self.assertIsInstance(response, Answer)
-        assert isinstance(response, Answer)
-        self.assertEqual(response.answer, "hello")
-        updates = [call.kwargs for call in self.tracer.client.update_run.call_args_list]
-        model_update = next(update for update in updates if update["run_type"] == "llm")
-        metadata = model_update["extra"]["metadata"]
-        self.assertEqual(metadata["existing"], "kept")
-        self.assertEqual(metadata["principal_kind"], "account")
-        self.assertEqual(metadata["welearn_user_id"], str(attribution.welearn_user_id))
-        self.assertEqual(metadata["prompt"], "selection")
-        self.assertIn("energy", metadata["ecologits"])
-        self.assertNotIn("ecologits", model_update["outputs"])
+        self.assertEqual(
+            [response.answer for response in responses], list(attributions)
+        )
+        self.assertEqual(attempts, dict.fromkeys(attributions, 2))
+        updates = self.completed_model_updates()
+        self.assertEqual(len(updates), 6)
+        starts = {
+            call.kwargs["id"]: call.kwargs
+            for call in self.tracer.client.create_run.call_args_list
+            if call.kwargs["run_type"] == "llm"
+        }
+        for update in updates:
+            inputs = json.dumps(starts[update["run_id"]]["inputs"])
+            marker = next(marker for marker in attributions if marker in inputs)
+            attribution = attributions[marker]
+            metadata = update["extra"]["metadata"]
+            self.assertEqual(metadata["existing"], "kept")
+            self.assertEqual(metadata["principal_kind"], attribution.principal_kind)
+            if attribution.welearn_user_id is None:
+                self.assertNotIn("welearn_user_id", metadata)
+            else:
+                self.assertEqual(
+                    metadata["welearn_user_id"], str(attribution.welearn_user_id)
+                )
+            self.assertEqual(metadata["prompt"], "selection")
+            self.assertEqual(metadata["lang"], "en")
+            self.assertEqual(metadata["schema"], "Answer")
+            self.assertEqual(
+                metadata["prompt_version"], tutor_llm.prompt_version("selection")
+            )
+        self.assertEqual(self.model.metadata, {"existing": "kept"})
 
     async def test_unknown_model_records_error_without_failing_call(self):
+        attribution = ImpactAttribution(principal_kind="guest", welearn_user_id=uuid4())
+        self.config["metadata"].update(attribution.trace_metadata())
+
         def unknown_model(request):
             response = _transport(request)
             body = json.loads(response.content)
@@ -383,6 +481,10 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             run.metadata["ecologits"]["errors"][0]["code"], "model-not-registered"
         )
+        self.assertEqual(
+            run.metadata["welearn_user_id"], str(attribution.welearn_user_id)
+        )
+        self.assertEqual(run.metadata["principal_kind"], "guest")
 
     async def test_estimate_uses_returned_model_instead_of_requested_alias(self):
         self.model.model = "not-a-registered-alias"
@@ -391,6 +493,10 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assert_estimate()
 
     async def test_missing_usage_is_reported_without_failing_call(self):
+        self.config["metadata"].update(
+            ImpactAttribution(principal_kind="unattributed").trace_metadata()
+        )
+
         def no_usage(_request):
             return httpx.Response(
                 200,
@@ -408,3 +514,5 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.content, "hello")
         run = self.end.call_args.args[0]
         self.assertEqual(run.metadata["ecologits"]["error"], "missing_token_usage")
+        self.assertEqual(run.metadata["principal_kind"], "unattributed")
+        self.assertNotIn("welearn_user_id", run.metadata)
