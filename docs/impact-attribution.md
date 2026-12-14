@@ -1,7 +1,8 @@
 # Environmental-impact attribution: contract and rollout
 
-This runbook covers model-call attribution (Step 1) and the ingestion building
-blocks added in Step 2, including opt-in scheduling templates. Scheduled jobs
+This runbook covers model-call attribution (Step 1), the ingestion building
+blocks added in Step 2, including opt-in scheduling templates, and the public
+response contract added in Step 3, part 1. Scheduled jobs
 remain disabled/suspended by default; no live historical backfill, totals
 endpoint or frontend feature has been enabled by this implementation.
 It is not evidence that privacy approval, live verification or deployment
@@ -600,7 +601,57 @@ poetry run pytest src/app/tests/environmental_impact -q --no-cov
 
 Production Step 2 acceptance requires the approved live pilot, enabled scheduling
 and exercised monitoring above, not merely these offline tests. Step 3's
-authenticated totals endpoint and the frontend remain out of scope.
+authenticated totals endpoint and the frontend are not yet implemented.
+
+### Public account-impact response contract (Step 3, part 1)
+
+The [public models](../src/app/environmental_impact/domain/responses.py) define
+`AccountImpactResponse` for the future authenticated endpoint.
+`AccountImpactResponse.from_result(result)` explicitly projects the internal
+totals result; never return `AccountImpactResult` directly to the browser.
+This projection does not authenticate, resolve an account or query a database.
+No route references it yet, so the committed OpenAPI schema is unchanged.
+
+The public fields are:
+
+| Field | Contract |
+| --- | --- |
+| `status` | `unavailable`, `no_recorded_usage`, or `recorded_usage`, preserving the internal service's distinctions. |
+| `coverage` | `null` without source state; otherwise only `coverage_started_at`, nullable `processed_through`, and nullable `last_success_at`, all aware UTC timestamps. |
+| `totals` | `null` when unavailable; otherwise the account's observed model-run count and independent energy (`kWh`), emissions (`kgCO2eq`) and water (`L`) aggregates. |
+| `freshness` | `unavailable`, `fresh`, or `stale`, as determined by the totals service, independently of estimate partialness. |
+| `partial` | `null` when unavailable; otherwise whether any recorded eligible run lacks any metric estimate. |
+
+The response reuses the validated `AccountImpactTotals`, `MetricTotal` and
+`ImpactBounds` records rather than recalculating aggregates or quality counts.
+Each metric exposes nullable minimum/maximum bounds and its own contributing,
+missing, error, invalid and derived unavailable-run counts. Bounds serialize as
+decimal **strings**, preserving tiny values, exact zero and distinct range
+endpoints. Empty recorded usage has count zero but null bounds; recorded calls
+with missing estimates have positive unavailable counts, not fabricated zeros.
+Ranges are not statistical confidence intervals.
+
+The projection excludes internal unavailable reasons, sync lag, attempt/outcome
+and failure details, reconciliation intervals and the source-wide
+`has_unallocated_runs` flag. There are no account/run/trace IDs, source locations
+or credentials in the public contract. Public root and coverage models reject
+extra fields. These exclusions also apply to the serialization JSON schema.
+
+Continue describing these as estimated AI impacts **since tracking began**,
+not since account creation. `partial=false` only covers recorded eligible
+account calls; it does not include guest or uninstrumented activity.
+`processed_through` is the covered completion-time boundary; a newer
+`last_success_at` may only describe reconciliation and must not hide stale
+incremental coverage. Known estimates can be both stale and partial.
+
+The [contract tests](../src/app/tests/environmental_impact/test_responses.py)
+exercise exact JSON fields, serialization-schema decimal types, excluded
+operational/global fields, all availability states and independent
+freshness/partialness without PostgreSQL or LangSmith:
+
+```bash
+poetry run pytest src/app/tests/environmental_impact/test_responses.py -q --no-cov
+```
 
 ## Covered requests
 
