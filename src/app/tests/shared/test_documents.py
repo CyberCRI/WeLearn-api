@@ -31,8 +31,10 @@ def _make_slice(order, body):
     return SimpleNamespace(id=uuid.uuid4(), body=body, order_sequence=order)
 
 
-def _make_point(slice_id, score, vector):
-    return ScoredPoint(id=str(slice_id), version=1, score=score, vector=vector)
+def _make_point(slice_id, score, vector, payload=None):
+    return ScoredPoint(
+        id=str(slice_id), version=1, score=score, vector=vector, payload=payload
+    )
 
 
 class ContainedSliceTests(unittest.TestCase):
@@ -190,3 +192,47 @@ class FullContainerTests(unittest.TestCase):
     def test_to_enhanced_document_slice_without_sub_corpus(self):
         result = self._container().to_enhanced_document_slice()
         self.assertIsNone(result.payload.document_sub_corpus)
+
+
+class FullContainerDocumentSdgTests(unittest.TestCase):
+    """A by-document search filters on the document SDGs stored in Qdrant, so its
+    response shows those, not only the SDGs of the slices that were returned.
+    A by-slices search (chat) filters on slice SDGs and keeps showing those."""
+
+    def setUp(self):
+        self.document = _make_document()
+        self.slice = _make_slice(order=0, body="closest part")
+        # the returned slice is about SDG 4 only
+        self.sdg_map = {self.slice.id: [SimpleNamespace(sdg_number=4)]}
+        self.corpus_relation = CorpusRelation(SimpleNamespace(source_name="c"))
+
+    def _result(self, payload, indexed_document_sdgs=True):
+        container = FullContainer(
+            wl_document=self.document,
+            wl_slices=[self.slice],
+            scored_points=[_make_point(self.slice.id, 0.9, [1.0], payload)],
+            sdg_map=self.sdg_map,
+            corpus_relation=self.corpus_relation,
+        )
+        return container.to_enhanced_document_slice(
+            indexed_document_sdgs=indexed_document_sdgs
+        )
+
+    def test_document_sdg_comes_from_the_qdrant_payload(self):
+        # Qdrant document_sdg [6, 4] → response [6, 4], in that order
+        result = self._result({"document_sdg": [6, 4]})
+        self.assertEqual(result.payload.document_sdg, [6, 4])
+
+    def test_falls_back_to_slice_sdgs_without_payload(self):
+        # no payload → the SDGs of the returned slices, as before
+        self.assertEqual(self._result(None).payload.document_sdg, [4])
+
+    def test_falls_back_to_slice_sdgs_when_payload_has_no_document_sdg(self):
+        # payload without document_sdg → [4]
+        result = self._result({"document_title": "Doc title"})
+        self.assertEqual(result.payload.document_sdg, [4])
+
+    def test_by_slices_keeps_slice_sdgs(self):
+        # by-slices search, Qdrant document_sdg [6, 4] → still the slice SDGs [4]
+        result = self._result({"document_sdg": [6, 4]}, indexed_document_sdgs=False)
+        self.assertEqual(result.payload.document_sdg, [4])

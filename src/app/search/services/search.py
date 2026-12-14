@@ -376,7 +376,11 @@ class SearchService:
 
         ret = []
         for d in sorted(enhance_with_rank_data, key=lambda d: d.mmr_rank):
-            ret.append(d.to_enhanced_document_slice())
+            ret.append(
+                d.to_enhanced_document_slice(
+                    indexed_document_sdgs=method == SearchMethods.BY_DOCUMENT
+                )
+            )
 
         return ret
 

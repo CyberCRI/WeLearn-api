@@ -497,9 +497,14 @@ def _make_slice(doc: WeLearnDocument, order: int, body: str) -> DocumentSlice:
     )
 
 
-def _point(wl_slice: DocumentSlice, score: float, vector: list[float]):
+def _point(
+    wl_slice: DocumentSlice,
+    score: float,
+    vector: list[float],
+    payload: dict | None = None,
+):
     return http_models.ScoredPoint(
-        id=str(wl_slice.id), version=1, score=score, vector=vector
+        id=str(wl_slice.id), version=1, score=score, vector=vector, payload=payload
     )
 
 
@@ -622,6 +627,36 @@ class SearchHandlerTests(ModelCacheMixin, IsolatedAsyncioTestCase):
         self.assertIn("document_sdg", self._filter_keys(group_kwargs["filters"]))
         self.assertNotIn("slice_sdg", self._filter_keys(group_kwargs["filters"]))
         self.assertEqual(len(result), 2)
+
+    def _points_with_document_sdgs(self):
+        # Qdrant stores the document SDGs on every point: doc a is about [13, 6]
+        return [
+            _point(self.a1, 0.9, [1.0, 0.0], {"document_sdg": [13, 6]}),
+            _point(self.a0, 0.8, [1.0, 0.0], {"document_sdg": [13, 6]}),
+            _point(self.b0, 0.7, [0.0, 1.0], {"document_sdg": [2]}),
+        ]
+
+    async def test_by_document_shows_the_document_sdgs_it_filtered_on(self):
+        self.mocks["group"].return_value = self._points_with_document_sdgs()
+
+        result = await self.service.search_handler(
+            background_tasks=mock.MagicMock(),
+            qp=self._query(),
+            method=SearchMethods.BY_DOCUMENT,
+        )
+
+        sdgs = {r.payload.document_id: r.payload.document_sdg for r in result}
+        self.assertEqual(sdgs, {self.doc_a.id: [13, 6], self.doc_b.id: [2]})
+
+    async def test_by_slices_shows_the_sdgs_of_the_returned_slices(self):
+        self.mocks["search"].return_value = self._points_with_document_sdgs()
+
+        result = await self.service.search_handler(
+            background_tasks=mock.MagicMock(), qp=self._query()
+        )
+
+        sdgs = {r.payload.document_id: r.payload.document_sdg for r in result}
+        self.assertEqual(sdgs, {self.doc_a.id: [4, 13], self.doc_b.id: []})
 
     async def test_unknown_method_raises(self):
         with self.assertRaises(ValueError):
