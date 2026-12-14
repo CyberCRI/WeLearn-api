@@ -171,62 +171,15 @@ zero estimate. EcoLogits currently does not model input-token impacts; failed
 calls, cache hits and incomplete streams may not have an estimate. See the
 [EcoLogits methodology](https://ecologits.ai/latest/methodology/).
 
-The shared `ImpactAttribution` contract defines model-run metadata for future
-per-user estimates: `principal_kind` is `account`, `guest` or `unattributed`.
-Account and guest runs carry a `welearn_user_id` UUID string; unattributed runs
-omit it. It is separate from chat's existing `owner_user_id`.
-`user.services.impact_attribution.resolve_impact_attribution` reads existing
-identity without creating or linking users or sessions. A verified bearer token
-resolves an existing account; without one, only active anonymous sessions resolve.
-A conflicting or unreadable session, invalid authorization, or identity lookup
-failure leaves the request unattributed, with a diagnostic. This telemetry helper
-does not authorize requests or enforce access limits: existing guards still do.
-It verifies tokens directly because the account-access helper can write a
-first-login access date to Keycloak.
+Model-run attribution uses `principal_kind` (`account`, `guest`, `unattributed`)
+and, only for attributed runs, a `welearn_user_id` UUID string. Identity is
+server-derived and separate from chat's thread ownership. It supports future
+per-user estimates, not complete account-lifetime totals or historical backfill.
 
-Both chat endpoints (`/qna/chat/agent` and `/qna/chat/agent_stream`) resolve this
-identity before model execution and propagate it to individual model-run metadata
-alongside `ecologits`, independently of thread ownership. Streaming carries the
-resolved identity through the response generator.
-
-LangChain tutor routes (`/tutor/files/content`, `/tutor/syllabus`,
-`/tutor/syllabus/feedback`, and `/tutor/course/*`) also resolve identity once per
-request and pass it explicitly to each model call. Attribution stays the same
-across structured-output retries, multi-part course reading, adaptation proposals
-and their verification calls, and all legacy syllabus agents. Prompt, language
-and operation metadata are preserved. Identity is not stored on the shared model.
-BAML routes remain excluded, and historical traces are not backfilled.
-
-#### Verifying attribution on completed traces
-
-Run the mocked-provider trace checks locally (no model or LangSmith requests):
-
-```bash
-poetry run pytest src/app/tests/shared/test_llm_impact.py src/app/tests/tutor/test_tutor_api.py -q --no-cov
-```
-
-These tests inspect the serialized LangSmith model-run completion updates, not
-only parent traces or invocation configs. They cover both chat response modes,
-every covered tutor route (including legacy syllabus agents), account/guest/
-unattributed identities, structured-output retries, multi-part reading,
-adaptation re-proposals and verification, and concurrent requests. Tutor response
-payloads are compared with tracing enabled and disabled; disabled tracing must
-not calculate EcoLogits estimates.
-
-A live LangSmith inspection remains a separate deployment acceptance check; the
-test suite does not upload traces. In an explicitly approved non-production
-project, using synthetic users and course/chat content:
-
-1. Exercise both chat modes and each covered tutor route, including a retry or
-   multi-call flow. Include account, guest and invalid/conflicting identity cases.
-2. Inspect **each completed model child run**: `extra.metadata` must contain the
-   expected `principal_kind`, the correct UUID string only when attributed, and
-   `ecologits` (or its explicit estimation error). Existing prompt, language and
-   operation metadata must remain present where applicable.
-3. Run two users concurrently and confirm each model child retains its own user
-   ID. Do not aggregate parent operations as additional model calls.
-4. Confirm normal responses, thread access and guest quota behavior, then disable
-   tracing and confirm requests still succeed without environmental estimation.
+See the [attribution contract and rollout runbook](docs/impact-attribution.md)
+for covered routes, identity resolution, local and live verification, privacy
+approval, monitoring and rollback. **The checked-in deployment values already
+enable tracing; deploying attribution requires privacy approval first.**
 
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:
