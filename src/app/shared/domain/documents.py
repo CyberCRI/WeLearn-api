@@ -80,6 +80,8 @@ class FullContainer:
         self._corpus_relation: CorpusRelation = corpus_relation
 
         self.contained_slices: list[ContainedSlice] = []
+        # the document SDGs stored in Qdrant, the ones a by-document search filters on
+        self.document_sdgs: list[int] | None = None
 
         slice_id_score_points = {str(s.id): s for s in scored_points}
         for wl_slice in wl_slices:
@@ -87,6 +89,8 @@ class FullContainer:
             if not related_score_point:
                 continue
             related_sdgs = [s.sdg_number for s in sdg_map.get(wl_slice.id, [])]
+            if self.document_sdgs is None and related_score_point.payload:
+                self.document_sdgs = related_score_point.payload.get("document_sdg")
             self.contained_slices.append(
                 ContainedSlice(
                     id_=wl_slice.id,
@@ -153,7 +157,13 @@ class FullContainer:
             ret.append(_slice.content)
         return "\n\n[...]".join(ret)
 
-    def to_enhanced_document_slice(self) -> EnhancedDocumentSlice:
+    def to_enhanced_document_slice(
+        self, indexed_document_sdgs: bool = False
+    ) -> EnhancedDocumentSlice:
+        """indexed_document_sdgs: show the document SDGs stored in Qdrant (what a
+        by-document search filters on) rather than those of the returned slices
+        (what a by-slices search filters on)."""
+        use_indexed = indexed_document_sdgs and self.document_sdgs is not None
         return EnhancedDocumentSlice(
             score=self.mean_score,
             payload=EnhancedDocumentSlicePayloadModel(
@@ -165,7 +175,9 @@ class FullContainer:
                 document_id=self.id,
                 document_title=self.title,
                 document_lang=self.lang,
-                document_sdg=self.n_most_common_sdg(n=2),
+                document_sdg=(
+                    self.document_sdgs if use_indexed else self.n_most_common_sdg(n=2)
+                ),
                 document_url=self.url,
                 document_details=self.details,
                 slice_sdg=None,
