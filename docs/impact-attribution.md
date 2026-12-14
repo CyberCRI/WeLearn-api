@@ -46,6 +46,60 @@ Sources: [typed contract](../src/app/shared/domain/impact_attribution.py),
 [read-only resolver](../src/app/user/services/impact_attribution.py),
 [EcoLogits instrumentation](../src/app/shared/infra/llm_impact.py).
 
+### Ingestion normalization (Step 2, part 1)
+
+The [ingestion models](../src/app/environmental_impact/domain/models.py) and
+[normalizer](../src/app/environmental_impact/services/normalization.py) define a
+pure, SDK-independent boundary for the future importer. They do not fetch traces,
+persist data, aggregate totals or schedule jobs.
+
+The caller supplies trusted `ImpactSource` configuration (project UUID,
+environment and tracking start) and an `ImpactRunInput` projection: `id`,
+`trace_id`, `project_id`, `run_type`, aware `start_time`/`end_time`, optional
+`error`, and `metadata`. The future reader must explicitly map the SDK's project
+and metadata fields to this projection; legacy full-run JSON stores metadata
+under `extra.metadata`. Arbitrary extra input fields are ignored, never retained.
+
+Only completed `llm` runs from the configured project, starting on/after its
+tracking start, are accepted. Timestamps are normalized to UTC; naive timestamps
+and reversed intervals are rejected. Current Mistral provider metadata
+(`ls_provider="mistral"`) and a covered operation marker are required. Parent runs,
+BAML/other providers and unknown operations are rejected with a bounded
+`ImpactRunRejectedError.code`, not a silent empty result.
+
+Version 1 normalized records preserve source/run/trace identity and operation,
+plus:
+
+- Validated `ImpactAttribution`, or `None` with an explicit `missing`/`invalid`
+  attribution status. Invalid identity is not changed to a valid unattributed
+  identity or recovered from `owner_user_id`. Even a null user-ID key is invalid
+  for an explicitly unattributed source trace.
+- `energy_kwh`, `gwp_kgco2e` and `water_l` estimates. Each has a status
+  (`available`, `missing`, `error`, `invalid`), optional decimal minimum/maximum
+  bounds and a bounded issue code when unavailable. Numbers become equal bounds;
+  EcoLogits `{min, max}` ranges retain both endpoints. Zero is a valid estimate.
+- Warning/error codes only (up to 32 unique codes per list, each at most 64
+  lowercase letters/digits/underscore/hyphen characters, starting with a letter).
+  Malformed diagnostics are exposed in `diagnostic_issues`; messages are not kept.
+
+Only top-level metrics in exactly `kWh`, `kgCO2eq` and `L` are accepted. There is no
+unit conversion, midpoint calculation or addition of usage/embodied breakdowns.
+Negative, non-finite, boolean/string, reversed or malformed values are invalid,
+not zero. A missing/error metric does not discard other valid metrics. Warnings
+and recorded model errors likewise do not erase usable estimates.
+
+The normalized record contains no prompts, outputs, credentials, raw provider
+errors, course titles, session references or arbitrary source metadata.
+Diagnostics log bounded statuses/codes, not validation inputs or source content.
+This boundary validates identity syntax/consistency, not current database
+membership; user lookup/deletion handling belongs to the later persistence step.
+
+Run its fixture tests without external calls:
+
+```bash
+poetry run pytest src/app/tests/environmental_impact/test_normalization.py -q --no-cov
+```
+
 ## Covered requests
 
 Paths below are relative to `API_V1_STR` (normally `/api/v1`).
