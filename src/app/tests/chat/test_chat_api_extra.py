@@ -20,6 +20,7 @@ from src.app.shared.domain.exceptions import (
     LanguageNotSupportedError,
     SessionNotFoundError,
 )
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.tests.shared.log_helpers import format_records
 from src.main import app
 
@@ -111,6 +112,12 @@ class ChatRouterTests(unittest.TestCase):
         )
 
         self.connect, self.conn = _fake_connect()
+        attribution_patch = mock.patch(
+            f"{ROUTER}.resolve_impact_attribution",
+            return_value=ImpactAttribution(principal_kind="unattributed"),
+        )
+        self.resolve_attribution = attribution_patch.start()
+        self.addCleanup(attribution_patch.stop)
         patches = [
             mock.patch(f"{ROUTER}.psycopg.AsyncConnection.connect", self.connect),
             mock.patch(f"{ROUTER}.AsyncPostgresSaver"),
@@ -290,6 +297,46 @@ class ChatRouterTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "LANG_NOT_SUPPORTED")
 
     # --- /chat/agent ------------------------------------------------------
+
+    def test_both_chat_routes_propagate_attribution_separately_from_owner(self):
+        attribution_user = uuid.uuid4()
+        for endpoint in ("agent", "agent_stream"):
+            for kind in ("account", "guest", "unattributed"):
+                with self.subTest(endpoint=endpoint, kind=kind):
+                    attribution = ImpactAttribution(
+                        principal_kind=kind,
+                        welearn_user_id=(
+                            attribution_user if kind != "unattributed" else None
+                        ),
+                    )
+                    self.resolve_attribution.return_value = attribution
+                    self.resolve_attribution.reset_mock()
+                    if endpoint == "agent_stream":
+
+                        async def stream():
+                            yield {"status": "streaming", "content": "answer"}
+
+                        self.chat.agent_message.return_value = stream()
+                    else:
+                        self.chat.agent_message.return_value = {
+                            "messages": [AIMessage(content="answer")]
+                        }
+
+                    response = self.client.post(
+                        f"{QNA_URL}/chat/{endpoint}",
+                        json={"query": "q"},
+                        headers=HEADERS_A,
+                    )
+
+                    self.assertEqual(response.status_code, 200)
+                    self.resolve_attribution.assert_awaited_once()
+                    request = self.resolve_attribution.await_args.args[0]
+                    self.assertEqual(request.headers["X-Session-Id"], str(SESSION_A))
+                    kwargs = self.chat.agent_message.await_args.kwargs
+                    self.assertIs(kwargs["impact_attribution"], attribution)
+                    self.assertEqual(kwargs["owner_user_id"], USER_A)
+                    self.assertNotIn("welearn_user_id", response.text)
+                    self.assertNotIn("principal_kind", response.text)
 
     def test_agent_without_thread_id_generates_one(self):
         session_id = uuid.uuid4()

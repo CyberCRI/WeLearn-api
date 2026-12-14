@@ -182,8 +182,13 @@ A conflicting or unreadable session, invalid authorization, or identity lookup
 failure leaves the request unattributed, with a diagnostic. This telemetry helper
 does not authorize requests or enforce access limits: existing guards still do.
 It verifies tokens directly because the account-access helper can write a
-first-login access date to Keycloak. Trace propagation is not yet implemented,
-so existing runs should not be assumed to have these fields.
+first-login access date to Keycloak.
+
+Both chat endpoints (`/qna/chat/agent` and `/qna/chat/agent_stream`) resolve this
+identity before model execution and propagate it to individual model-run metadata
+alongside `ecologits`, independently of thread ownership. Streaming carries the
+resolved identity through the response generator. Tutor propagation is not yet
+implemented, and historical traces are not backfilled.
 
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:

@@ -41,6 +41,7 @@ from src.app.user.services.guest_quota import (
     GuestQuota,
     guest_quota,
 )
+from src.app.user.services.impact_attribution import resolve_impact_attribution
 
 logger = utils_logger(__name__)
 
@@ -275,6 +276,7 @@ async def agent_stream_response(
             thread_id=thread_id,
             user_id=user_id,
         )
+    impact_attribution = await resolve_impact_attribution(request)
     # counted before the response starts, so a 403 can still be sent
     await quota.consume()
     await record_chat_message(thread_id, user_id, body.query)
@@ -292,6 +294,7 @@ async def agent_stream_response(
             thread_id=thread_id,
             trace_context=trace_context,
             owner_user_id=user_id,
+            impact_attribution=impact_attribution,
             on_failure=quota.refund,
         ),
         media_type="text/event-stream",
@@ -367,6 +370,7 @@ async def agent_response(
         if body.thread_id:
             await ensure_thread_access(memory, thread_id, user_id)
 
+        impact_attribution = await resolve_impact_attribution(request)
         async with quota.spend():
             await record_chat_message(thread_id, user_id, body.query)
             res = await chatfactory.agent_message(
@@ -379,6 +383,7 @@ async def agent_response(
                 background_tasks=background_tasks,
                 trace_context=trace_context,
                 owner_user_id=user_id,
+                impact_attribution=impact_attribution,
             )
 
     # the answer's citations were checked by the agent (_ValidateCitations)

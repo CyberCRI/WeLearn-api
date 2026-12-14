@@ -12,6 +12,7 @@ from psycopg.rows import AsyncRowFactory, DictRow
 from src.app.chat.domain import models
 from src.app.chat.services.helpers import validate_citations
 from src.app.search.services.search import SearchService
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.logger import logger as utils_logger
 
@@ -71,6 +72,7 @@ async def _stream_agent_with_memory(
     thread_id: UUID,
     trace_context: models.TraceContext | None = None,
     owner_user_id: UUID | None = None,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     async with await psycopg.AsyncConnection[DictRow].connect(
         db_uri,
@@ -93,6 +95,7 @@ async def _stream_agent_with_memory(
             streamed_ans=True,
             trace_context=trace_context,
             owner_user_id=owner_user_id,
+            impact_attribution=impact_attribution,
         )
 
         docs_found = False
@@ -180,6 +183,7 @@ async def _stream_agent_response(
     trace_context: models.TraceContext | None = None,
     owner_user_id: UUID | None = None,
     on_failure: Callable[[], Awaitable[None]] | None = None,
+    impact_attribution: ImpactAttribution | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     `on_failure` runs when the agent fails before streaming any content: the
@@ -199,6 +203,7 @@ async def _stream_agent_response(
         thread_id=thread_id,
         trace_context=trace_context,
         owner_user_id=owner_user_id,
+        impact_attribution=impact_attribution,
     )
 
     try:

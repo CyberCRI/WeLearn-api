@@ -37,6 +37,7 @@ from src.app.chat.services.helpers import (
 )
 from src.app.chat.services.thread_access import OWNER_METADATA_KEY
 from src.app.search.services.search import SearchService
+from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI as ChatMistralAI
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.dependencies import get_settings
@@ -280,6 +281,7 @@ class AbstractChat(ABC):
         streamed_ans: bool = False,
         trace_context: Optional[dict[str, Any]] = None,
         owner_user_id: Optional[uuid.UUID] = None,
+        impact_attribution: ImpactAttribution | None = None,
     ):
         """
         Sends a chat message handled by an agent.
@@ -295,6 +297,8 @@ class AbstractChat(ABC):
             streamed_ans (bool): Whether to stream the answer.
             owner_user_id (uuid.UUID | None): The caller's user, written as the
                 thread owner in every checkpoint of this run.
+            impact_attribution (ImpactAttribution | None): Resolved telemetry identity,
+                independent of the thread owner.
 
         Returns:
             str: The chat message content.
@@ -314,6 +318,10 @@ class AbstractChat(ABC):
 
         if trace_context:
             metadata.update(trace_context)
+
+        if impact_attribution is not None:
+            metadata.pop("welearn_user_id", None)
+            metadata.update(impact_attribution.trace_metadata())
 
         if owner_user_id:
             # run config metadata is copied into the checkpoint metadata

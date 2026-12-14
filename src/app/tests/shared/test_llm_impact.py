@@ -10,9 +10,11 @@ from ecologits.estimations import text_impacts
 from langchain.agents import create_agent
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tracers.langchain import LangChainTracer
+from langgraph.checkpoint.memory import InMemorySaver
 from langsmith.utils import get_env_var
 from pydantic import BaseModel, SecretStr
 
+from src.app.chat.services.abst_chat import AbstractChat
 from src.app.shared.domain.impact_attribution import ImpactAttribution
 from src.app.shared.infra.llm_impact import ImpactTrackedChatMistralAI
 
@@ -102,30 +104,92 @@ class ImpactTrackedModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.content, "hello")
         self.assert_estimate()
 
-    async def test_attribution_and_estimate_on_streaming_agent_model_run(self):
-        attribution = ImpactAttribution(
-            principal_kind="account", welearn_user_id=uuid4()
-        )
-        self.config["metadata"] = {
-            "owner_user_id": "existing-owner",
-            **attribution.trace_metadata(),
-        }
-        agent = create_agent(model=self.model, tools=[])
-        async for _ in agent.astream(
-            {"messages": [{"role": "user", "content": "hello"}]},
-            config=self.config,
-            stream_mode="messages",
-        ):
-            pass
+    async def test_chat_attribution_and_estimate_on_model_run(self):
+        chat = AbstractChat()
+        chat.agent_executor = create_agent(
+            model=self.model, tools=[], checkpointer=InMemorySaver()
+        ).with_config(callbacks=[self.tracer])
+        owner = uuid4()
+        thread_id = uuid4()
+        for streamed in (False, True):
+            for kind in ("account", "guest", "unattributed"):
+                with self.subTest(streamed=streamed, kind=kind):
+                    self.end.reset_mock()
+                    attribution = ImpactAttribution(
+                        principal_kind=kind,
+                        welearn_user_id=uuid4() if kind != "unattributed" else None,
+                    )
+                    result = await chat.agent_message(
+                        query="hello",
+                        thread_id=thread_id,
+                        streamed_ans=streamed,
+                        owner_user_id=owner,
+                        impact_attribution=attribution,
+                        trace_context={
+                            "existing": "kept",
+                            "owner_user_id": "stale-owner",
+                            "welearn_user_id": "stale-user",
+                            "principal_kind": "account",
+                        },
+                    )
+                    if streamed:
+                        chunks = [chunk async for chunk in result]
+                        self.assertEqual(
+                            "".join(chunk.get("content", "") for chunk in chunks),
+                            "hello",
+                        )
+                    else:
+                        self.assertEqual(result["messages"][-1].content, "hello")
 
-        runs = [call.args[0] for call in self.end.call_args_list]
-        model_run = next(run for run in runs if run.run_type == "llm")
-        self.assertEqual(model_run.metadata["owner_user_id"], "existing-owner")
-        self.assertEqual(model_run.metadata["principal_kind"], "account")
-        self.assertEqual(
-            model_run.metadata["welearn_user_id"], str(attribution.welearn_user_id)
+                    runs = [call.args[0] for call in self.end.call_args_list]
+                    model_run = next(run for run in runs if run.run_type == "llm")
+                    self.assertEqual(model_run.metadata["owner_user_id"], str(owner))
+                    self.assertEqual(model_run.metadata["existing"], "kept")
+                    self.assertEqual(model_run.metadata["principal_kind"], kind)
+                    if attribution.welearn_user_id is None:
+                        self.assertNotIn("welearn_user_id", model_run.metadata)
+                    else:
+                        self.assertEqual(
+                            model_run.metadata["welearn_user_id"],
+                            str(attribution.welearn_user_id),
+                        )
+                    self.assertIn("energy", model_run.metadata["ecologits"])
+
+    async def test_concurrent_chat_streams_keep_their_own_attribution(self):
+        chat = AbstractChat()
+        chat.agent_executor = create_agent(model=self.model, tools=[]).with_config(
+            callbacks=[self.tracer]
         )
-        self.assertIn("energy", model_run.metadata["ecologits"])
+        users = [uuid4(), uuid4()]
+
+        async def consume(user_id):
+            stream = await chat.agent_message(
+                query="hello",
+                streamed_ans=True,
+                owner_user_id=user_id,
+                impact_attribution=ImpactAttribution(
+                    principal_kind="account", welearn_user_id=user_id
+                ),
+            )
+            return [chunk async for chunk in stream]
+
+        await asyncio.gather(*(consume(user_id) for user_id in users))
+
+        runs = [
+            call.args[0]
+            for call in self.end.call_args_list
+            if call.args[0].run_type == "llm"
+        ]
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(
+            {run.metadata["welearn_user_id"] for run in runs},
+            {str(user_id) for user_id in users},
+        )
+        for run in runs:
+            self.assertEqual(
+                run.metadata["welearn_user_id"], run.metadata["owner_user_id"]
+            )
+            self.assertIn("energy", run.metadata["ecologits"])
 
     async def test_async_invoke_records_impact_on_model_run(self):
         response = await self.model.ainvoke("hello", config=self.config)
