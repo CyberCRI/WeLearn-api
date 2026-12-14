@@ -15,7 +15,6 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 
-from src.app.baml_client.async_client import b, types
 from src.app.core.config import Settings
 from src.app.data_collection.services.data_collection import get_data_collection_service
 from src.app.search.domain.models import EnhancedSearchQuery
@@ -39,24 +38,15 @@ from src.app.tutor.domain.connections import (
 )
 from src.app.tutor.domain.course import CourseReadResponse
 from src.app.tutor.domain.models import (
-    CompetencyMappingRequest,
-    CourseDescriptionRequest,
     ExtractorOutputList,
-    IntegrateSustainabilityRequest,
-    LearningObjectivesRequest,
-    LearningOutcomesRequest,
-    MasFileLang,
     SummariesList,
     SyllabusFeedback,
-    SyllabusGenerationRequest,
-    SyllabusGenerationResponse,
     SyllabusResponse,
     SyllabusResponseAgent,
     SyllabusUserUpdate,
     TutorLang,
     TutorSearchResponse,
     TutorSyllabusRequest,
-    UserInput,
 )
 from src.app.tutor.services.adaptation import adapt_course
 from src.app.tutor.services.connections import find_connection_ideas
@@ -69,9 +59,7 @@ from src.app.tutor.services.course_limits import (
 from src.app.tutor.services.course_reading import MAX_FOCUS_CHARS, read_course
 from src.app.tutor.services.evidence import find_connection_evidence
 from src.app.tutor.services.extractor import extract_files_summaries, truncate_documents
-from src.app.tutor.services.orchestrator import SyllabusOrchestrator
 from src.app.tutor.services.tutor import apply_feedback, tutor_manager
-from src.app.user.services.account import ACCOUNT_REQUIRED_RESPONSES, require_account
 from src.app.user.services.guest_quota import (
     GUEST_QUOTA_RESPONSES,
     GuestQuota,
@@ -286,36 +274,6 @@ async def extract_files_content(
         raise e
 
 
-@router.post(
-    "/mas_files/content",
-    responses={**UPLOAD_ERROR_RESPONSES, **ACCOUNT_REQUIRED_RESPONSES},
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def extract_files_content_baml(
-    files: Annotated[list[UploadFile], File()],
-    response: Response,
-    lang: MasFileLang = "en",
-    mode: str = "mode_1",
-) -> types.FileSummary | None:
-    files_content_str = await _read_documents(files)
-
-    mode_map = {"mode_1": "article", "mode_2": "syllabus", "mode_3": None}
-
-    try:
-        result = await b.FileSummaryExtractor(
-            mode=mode_map[mode],  # or "article", "syllabus", etc.
-            file_content=files_content_str,
-            output_language=lang,
-        )
-
-        return result
-
-    except Exception as e:
-        logger.error(f"Error in extractor schema: {e}")
-        response.status_code = 204
-        raise e
-
-
 @router.post("/search_extracts", response_model=TutorSearchResponse)
 async def tutor_search_extract(
     summaries: SummariesList,
@@ -520,155 +478,3 @@ async def register_syllabus_user_update(
     )
 
     return {"message": "user update registered"}
-
-
-@router.post(
-    "/syllabus/description",
-    responses=ACCOUNT_REQUIRED_RESPONSES,
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def baml_test(body: CourseDescriptionRequest) -> types.CourseDescription:
-    b_response = await b.GenerateCourseDescription(
-        mode=body.mode,
-        metadata=body.course_metadata,
-        context_text=body.context_text,
-        output_language=body.course_metadata.output_language,
-    )
-    return b_response
-
-
-@router.post(
-    "/syllabus/learning_objectives",
-    responses=ACCOUNT_REQUIRED_RESPONSES,
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def baml_learning_objectives(
-    body: LearningObjectivesRequest,
-) -> types.LearningObjectives:
-    b_response = await b.GenerateLearningObjectives(
-        description=body.description,
-        mode=body.mode,
-        metadata=body.course_metadata,
-        context_text=body.context_text,
-        output_language=body.course_metadata.output_language,
-    )
-
-    return b_response
-
-
-@router.post(
-    "/syllabus/sustainability_integration",
-    responses=ACCOUNT_REQUIRED_RESPONSES,
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def integrate_sustainability(
-    body: IntegrateSustainabilityRequest,
-) -> types.SustainabilityIntegration:
-    # session_id = request.headers.get("X-Session-ID")
-
-    b_response = await b.IntegrateSustainability(
-        description=body.description,
-        objectives=body.objectives,
-        metadata=body.course_metadata,
-        sdg_resources=body.sdg_resources,
-        mode=body.mode,
-        output_language=body.course_metadata.output_language,
-    )
-
-    return b_response
-
-
-@router.post(
-    "/syllabus/learning_outcomes",
-    responses=ACCOUNT_REQUIRED_RESPONSES,
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def baml_learning_outcomes(
-    body: LearningOutcomesRequest,
-) -> types.LearningOutcomes:
-    b_response = await b.GenerateLearningOutcomes(
-        metadata=body.course_metadata,
-        output_language=body.course_metadata.output_language,
-        sustainability_map=body.sustainability_map,
-        objectives=body.objectives,
-    )
-
-    return b_response
-
-
-@router.post(
-    "/syllabus/competency_map",
-    responses=ACCOUNT_REQUIRED_RESPONSES,
-    dependencies=[Depends(require_account), Depends(mark_ai_generated)],
-)
-async def generate_competency_map(
-    body: CompetencyMappingRequest,
-) -> types.CompetencyMappings:
-    # session_id = request.headers.get("X-Session-ID")
-
-    competencies = await b.MapCompetencies(
-        outcomes=types.LearningOutcomes(
-            outcomes=[
-                types.LearningOutcome(
-                    number=outcome.number,
-                    text=outcome.text,
-                    related_objectives=[],  # This field is not used in the BAML function, so we can leave it empty
-                    assessment_method="",  # This field is not used in the BAML function, so we can leave it empty
-                )
-                for outcome in body.outcomes
-            ]
-        ),
-        output_language=body.output_language,
-        greencomp_framework=body.framework,
-    )
-
-    return competencies
-
-
-@router.post(
-    "/api/generate",
-    dependencies=[Depends(mark_ai_generated)],
-    response_model=SyllabusGenerationResponse,
-    responses=GUEST_QUOTA_RESPONSES,
-)
-async def generate_syllabus(
-    body: SyllabusGenerationRequest,
-    quota: GuestQuota = Depends(guest_quota("syllabus")),
-):
-    await quota.consume()
-    try:
-        user_input = UserInput(
-            metadata=body.course_metadata,
-            mode=body.mode,
-            rag_resources=body.rag_resources,
-            # The orchestrator reads the user's description from
-            # provided_description; an empty string means "none".
-            provided_description=body.course_metadata.user_description or None,
-        )
-        orchestrator = SyllabusOrchestrator()
-        output = await orchestrator.run(user_input, context_text=body.context)
-
-        return {
-            "status": "success",
-            "validation": {
-                "passed": True,
-                "major_issues": [],
-                "minor_issues": [],
-                "suggestions": [],
-            },  # Placeholder for validation results
-            **output,
-        }
-    except Exception as e:
-        await quota.refund()
-        error = describe_error(e)
-        logger.error("Error generating syllabus: %s", error)
-        return {
-            "status": "error",
-            "message": error,
-            "validation": {
-                "passed": False,
-                "major_issues": [error],
-                "minor_issues": [],
-                "suggestions": [],
-            },
-        }

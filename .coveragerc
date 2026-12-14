@@ -3,4 +3,3 @@
 omit =
     src/app/tutor/services/agents.py
     src/app/tutor/services/tutor.py
-    src/app/baml_client/*

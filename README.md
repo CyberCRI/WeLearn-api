@@ -156,7 +156,7 @@ When LangSmith tracing is enabled (`LANGSMITH_TRACING_ENABLED=true`), completed
 LangChain Mistral model calls include an `ecologits` object in their LangSmith
 metadata. It contains estimated energy, greenhouse gas emissions and other
 impacts, including any EcoLogits warnings or errors. This covers chat and
-LangChain tutor calls, including streaming; BAML calls are not covered.
+LangChain tutor calls, including streaming.
 
 To inspect an estimate in LangSmith, select the individual Mistral model run
 (the child of a tutor operation or chat agent) and open its metadata. In the
@@ -250,7 +250,6 @@ Here’s an overview of the project directory structure:
   - **`domain/`**: Pydantic models and enums
   - **`services/`**: business logic
   - **`infra/`**: database queries and external clients
-- **`src/app/baml_src/`**, **`src/app/baml_client/`**: BAML sources and the generated client (`make generate-baml`).
 - **`docker-compose.yml`**: The configuration for Docker Compose.
 - **`Dockerfile`**: The Dockerfile for building the application container.
 - **`src/app/tests/`**: Unit and integration tests, one folder per feature (`tests/<feature>/`), mirroring `src/app/`.
