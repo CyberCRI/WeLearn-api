@@ -174,9 +174,16 @@ calls, cache hits and incomplete streams may not have an estimate. See the
 The shared `ImpactAttribution` contract defines model-run metadata for future
 per-user estimates: `principal_kind` is `account`, `guest` or `unattributed`.
 Account and guest runs carry a `welearn_user_id` UUID string; unattributed runs
-omit it. It is separate from chat's existing `owner_user_id`. Request identity
-resolution and propagation are not yet implemented, so existing runs should not
-be assumed to have these fields.
+omit it. It is separate from chat's existing `owner_user_id`.
+`user.services.impact_attribution.resolve_impact_attribution` reads existing
+identity without creating or linking users or sessions. A verified bearer token
+resolves an existing account; without one, only active anonymous sessions resolve.
+A conflicting or unreadable session, invalid authorization, or identity lookup
+failure leaves the request unattributed, with a diagnostic. This telemetry helper
+does not authorize requests or enforce access limits: existing guards still do.
+It verifies tokens directly because the account-access helper can write a
+first-login access date to Keycloak. Trace propagation is not yet implemented,
+so existing runs should not be assumed to have these fields.
 
 Run Common Development Tasks with Makefile
 We’ve included a Makefile for common tasks to streamline the setup and development process. For example:

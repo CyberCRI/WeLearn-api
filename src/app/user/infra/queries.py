@@ -225,6 +225,20 @@ def get_user_from_session_id(session_id: uuid.UUID | None) -> uuid.UUID | None:
     return user_id
 
 
+def get_guest_user_from_session_sync(session_id: uuid.UUID) -> uuid.UUID | None:
+    """Read an active session's user only when it is not linked to an account."""
+    with session_maker() as s:
+        return s.execute(
+            select(InferredUser.id)
+            .join(Session, Session.inferred_user_id == InferredUser.id)
+            .where(
+                (Session.id == session_id)
+                & (Session.end_at > datetime.now())
+                & (InferredUser.keycloak_id.is_(None))
+            )
+        ).scalar_one_or_none()
+
+
 def get_user_for_session_renewal(session_id: uuid.UUID | None) -> uuid.UUID | None:
     """
     Like get_user_from_session_id, but an expired session of an anonymous user

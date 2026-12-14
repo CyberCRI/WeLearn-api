@@ -87,6 +87,20 @@ class TestGetUserFromSessionId(UserQueriesTestBase):
             queries.get_user_from_session_id(uuid.uuid4())
 
 
+class TestGetGuestUserFromSession(UserQueriesTestBase):
+    def test_only_active_anonymous_sessions_resolve(self):
+        active = self._add_session(datetime.now() + timedelta(hours=1))
+        expired = self._add_session(datetime.now() - timedelta(hours=1))
+        account = self._add_session(
+            datetime.now() + timedelta(hours=1), self._add_keycloak_user()
+        )
+
+        self.assertEqual(queries.get_guest_user_from_session_sync(active), self.user_id)
+        for session_id in (expired, account, uuid.uuid4()):
+            with self.subTest(session_id=session_id):
+                self.assertIsNone(queries.get_guest_user_from_session_sync(session_id))
+
+
 class TestGetOrCreateSession(UserQueriesTestBase):
     def test_unknown_user_raises(self):
         with self.assertRaises(UserNotFoundError):
