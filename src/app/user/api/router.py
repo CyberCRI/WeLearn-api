@@ -1,12 +1,18 @@
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from welearn_database.data.enumeration import ConsentPurpose
 
+from src.app.environmental_impact.domain.responses import AccountImpactResponse
+from src.app.environmental_impact.domain.totals import ImpactQueryError
+from src.app.environmental_impact.services.account_impact import (
+    get_account_impact_response,
+)
 from src.app.shared.api.errors import retry_later
 from src.app.shared.domain.constants import SESSION_COOKIE_NAME, SESSION_TTL_SECONDS
+from src.app.shared.domain.exceptions import EnvironmentalImpactUnavailableError
 from src.app.shared.domain.responses import ErrorResponse
 from src.app.shared.infra.rate_limit import SlidingWindowRateLimiter, client_ip
 from src.app.shared.utils.dependencies import get_settings
@@ -53,6 +59,7 @@ from src.app.user.services.account import (
     account_required,
     guest_restrictions_enabled,
     keycloak_errors_as_http,
+    require_existing_account_user_id,
     verify_account_token,
 )
 from src.app.user.services.auth_events import record_logout
@@ -448,6 +455,70 @@ async def get_access(request: Request) -> AccountAccessResponse:
     if account is None:
         raise account_required()
     return await get_account_access(account)
+
+
+@router.get(
+    "/environmental-impact",
+    summary="Estimated AI impact for the current account since tracking began",
+    response_model=AccountImpactResponse,
+    responses={
+        200: {
+            "description": (
+                "Account-only estimates and coverage, including explicit "
+                "unavailable/no-recorded-usage states. Never cached."
+            ),
+            "headers": {
+                "Cache-Control": {
+                    "description": "Applied to successful and error responses.",
+                    "schema": {"type": "string", "const": "private, no-store"},
+                }
+            },
+        },
+        401: {
+            "model": ErrorResponse,
+            "description": (
+                "No bearer token (code ACCOUNT_REQUIRED), invalid or expired "
+                "token, or invalid API key. Guest flags never bypass authentication."
+            ),
+        },
+        403: {
+            "model": ErrorResponse,
+            "description": "Missing API key, or expired account access (ACCESS_EXPIRED).",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Verified account has no WeLearn link (ACCOUNT_NOT_LINKED).",
+        },
+        500: {
+            "model": ErrorResponse,
+            "description": "Identity database error (DATABASE_ERROR), or internal error.",
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": (
+                "Reporting disabled (ENVIRONMENTAL_IMPACT_DISABLED), totals cannot "
+                "be read (ENVIRONMENTAL_IMPACT_UNAVAILABLE), Keycloak unavailable "
+                "or not configured (AUTH_NOT_CONFIGURED), or identity database "
+                "unavailable (DATABASE_UNAVAILABLE)."
+            ),
+        },
+    },
+)
+async def get_environmental_impact(
+    user_id: Annotated[uuid.UUID, Depends(require_existing_account_user_id)],
+) -> AccountImpactResponse:
+    """
+    Requires a Keycloak bearer token in Authorization, in addition to X-API-Key.
+    Reads only PostgreSQL, never LangSmith. The token determines the account;
+    no client-selected identity or source is accepted. Guest history is excluded.
+    These estimates do not cover all activity since account creation.
+    Matched-route responses, including errors, use Cache-Control: private, no-store.
+    """
+    try:
+        return await get_account_impact_response(user_id)
+    except ImpactQueryError as error:
+        logger.error("impact_totals_request_failed code=%s", error.code)
+        raise EnvironmentalImpactUnavailableError() from None
 
 
 @router.get(

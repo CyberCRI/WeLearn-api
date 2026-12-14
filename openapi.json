@@ -38,6 +38,99 @@
         "title": "AccountAccessResponse",
         "type": "object"
       },
+      "AccountImpactResponse": {
+        "additionalProperties": false,
+        "description": "Estimates for the authenticated account's recorded, eligible AI calls.",
+        "properties": {
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImpactCoverageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "freshness": {
+            "enum": [
+              "unavailable",
+              "fresh",
+              "stale"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "partial": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether any recorded eligible run lacks any metric estimate. Null when totals are unavailable; false does not imply that all application activity was traced. Independent of freshness.",
+            "title": "Partial"
+          },
+          "status": {
+            "enum": [
+              "unavailable",
+              "no_recorded_usage",
+              "recorded_usage"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountImpactTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Account-only estimates in kWh, kgCO2eq and litres. Decimal bounds serialize as strings; null bounds mean no contributing estimates, not zero. Ranges are not statistical confidence intervals."
+          }
+        },
+        "required": [
+          "status",
+          "coverage",
+          "totals",
+          "freshness",
+          "partial"
+        ],
+        "title": "AccountImpactResponse",
+        "type": "object"
+      },
+      "AccountImpactTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "energy_kwh": {
+            "$ref": "#/components/schemas/MetricTotal"
+          },
+          "gwp_kgco2e": {
+            "$ref": "#/components/schemas/MetricTotal"
+          },
+          "observed_run_count": {
+            "minimum": 0.0,
+            "title": "Observed Run Count",
+            "type": "integer"
+          },
+          "water_l": {
+            "$ref": "#/components/schemas/MetricTotal"
+          }
+        },
+        "required": [
+          "observed_run_count",
+          "energy_kwh",
+          "gwp_kgco2e",
+          "water_l"
+        ],
+        "title": "AccountImpactTotals",
+        "type": "object"
+      },
       "AdaptationChecks": {
         "properties": {
           "problems": {
@@ -2378,6 +2471,69 @@
         "title": "HealthCheck",
         "type": "object"
       },
+      "ImpactBounds": {
+        "additionalProperties": false,
+        "properties": {
+          "maximum": {
+            "title": "Maximum",
+            "type": "string"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "string"
+          }
+        },
+        "required": [
+          "minimum",
+          "maximum"
+        ],
+        "title": "ImpactBounds",
+        "type": "object"
+      },
+      "ImpactCoverageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "coverage_started_at": {
+            "description": "Tracking start, not the account creation date.",
+            "format": "date-time",
+            "title": "Coverage Started At",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last successful synchronization, which may be a reconciliation and does not replace processed_through.",
+            "title": "Last Success At"
+          },
+          "processed_through": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exclusive completion-time boundary of processed model runs.",
+            "title": "Processed Through"
+          }
+        },
+        "required": [
+          "coverage_started_at",
+          "processed_through",
+          "last_success_at"
+        ],
+        "title": "ImpactCoverageResponse",
+        "type": "object"
+      },
       "InstitutionData": {
         "properties": {
           "institution": {
@@ -2669,6 +2825,56 @@
           "message"
         ],
         "title": "MessageResponse",
+        "type": "object"
+      },
+      "MetricTotal": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImpactBounds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contributing_run_count": {
+            "minimum": 0.0,
+            "title": "Contributing Run Count",
+            "type": "integer"
+          },
+          "error_run_count": {
+            "minimum": 0.0,
+            "title": "Error Run Count",
+            "type": "integer"
+          },
+          "invalid_run_count": {
+            "minimum": 0.0,
+            "title": "Invalid Run Count",
+            "type": "integer"
+          },
+          "missing_run_count": {
+            "minimum": 0.0,
+            "title": "Missing Run Count",
+            "type": "integer"
+          },
+          "unavailable_run_count": {
+            "readOnly": true,
+            "title": "Unavailable Run Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bounds",
+          "contributing_run_count",
+          "missing_run_count",
+          "error_run_count",
+          "invalid_run_count",
+          "unavailable_run_count"
+        ],
+        "title": "MetricTotal",
         "type": "object"
       },
       "QuestionType": {
@@ -7639,6 +7845,102 @@
           }
         ],
         "summary": "Record the user's privacy choices",
+        "tags": [
+          "user"
+        ]
+      }
+    },
+    "/api/v1/user/environmental-impact": {
+      "get": {
+        "description": "Requires a Keycloak bearer token in Authorization, in addition to X-API-Key.\nReads only PostgreSQL, never LangSmith. The token determines the account;\nno client-selected identity or source is accepted. Guest history is excluded.\nThese estimates do not cover all activity since account creation.\nMatched-route responses, including errors, use Cache-Control: private, no-store.",
+        "operationId": "user-get_environmental_impact",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountImpactResponse"
+                }
+              }
+            },
+            "description": "Account-only estimates and coverage, including explicit unavailable/no-recorded-usage states. Never cached.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Applied to successful and error responses.",
+                "schema": {
+                  "const": "private, no-store",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No bearer token (code ACCOUNT_REQUIRED), invalid or expired token, or invalid API key. Guest flags never bypass authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing API key, or expired account access (ACCESS_EXPIRED)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Verified account has no WeLearn link (ACCOUNT_NOT_LINKED)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Identity database error (DATABASE_ERROR), or internal error."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Reporting disabled (ENVIRONMENTAL_IMPACT_DISABLED), totals cannot be read (ENVIRONMENTAL_IMPACT_UNAVAILABLE), Keycloak unavailable or not configured (AUTH_NOT_CONFIGURED), or identity database unavailable (DATABASE_UNAVAILABLE)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Estimated AI impact for the current account since tracking began",
         "tags": [
           "user"
         ]

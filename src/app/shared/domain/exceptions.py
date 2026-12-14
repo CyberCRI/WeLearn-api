@@ -106,6 +106,14 @@ class EnvironmentalImpactDisabledError(WeLearnError):
     default_code = "ENVIRONMENTAL_IMPACT_DISABLED"
 
 
+class EnvironmentalImpactUnavailableError(WeLearnError):
+    """Raised when account-impact totals cannot be read reliably."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_message = "Environmental impact estimates are temporarily unavailable"
+    default_code = "ENVIRONMENTAL_IMPACT_UNAVAILABLE"
+
+
 class ThreadNotFoundError(WeLearnError):
     """
     Raised when a chat thread is not accessible to the caller. A thread owned

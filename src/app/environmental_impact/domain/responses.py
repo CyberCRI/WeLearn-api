@@ -1,4 +1,4 @@
-"""Public account-impact contract; authentication belongs to the future route."""
+"""Public account-impact contract; authentication belongs to the HTTP route."""
 
 from typing import Literal, Self
 

@@ -2,10 +2,11 @@
 
 This runbook covers model-call attribution (Step 1), the ingestion building
 blocks added in Step 2, including opt-in scheduling templates, and the public
-response contract, strict account resolution and application query adapter added
-in Step 3, parts 1 through 3.
-Scheduled jobs remain disabled/suspended by default; no live historical backfill, totals
-endpoint or frontend feature has been enabled by this implementation.
+response contract, strict account resolution, application adapter and
+authenticated endpoint added in Step 3, parts 1 through 4.
+Scheduled jobs remain disabled/suspended and account-impact reporting remains
+disabled by default; no live historical backfill or frontend feature has been
+enabled by this implementation.
 It is not evidence that privacy approval, live verification or deployment
 has occurred.
 
@@ -601,17 +602,18 @@ poetry run pytest src/app/tests/environmental_impact -q --no-cov
 ```
 
 Production Step 2 acceptance requires the approved live pilot, enabled scheduling
-and exercised monitoring above, not merely these offline tests. Step 3's
-authenticated totals endpoint and the frontend are not yet implemented.
+and exercised monitoring above, not merely these offline tests. The opt-in
+endpoint described below does not remove these release gates; the frontend
+remains unimplemented.
 
 ### Public account-impact response contract (Step 3, part 1)
 
 The [public models](../src/app/environmental_impact/domain/responses.py) define
-`AccountImpactResponse` for the future authenticated endpoint.
+`AccountImpactResponse` for the authenticated endpoint.
 `AccountImpactResponse.from_result(result)` explicitly projects the internal
 totals result; never return `AccountImpactResult` directly to the browser.
 This projection does not authenticate, resolve an account or query a database.
-No route references it yet, so the committed OpenAPI schema is unchanged.
+The endpoint added in part 4 references it in the committed OpenAPI schema.
 
 The public fields are:
 
@@ -657,7 +659,7 @@ poetry run pytest src/app/tests/environmental_impact/test_responses.py -q --no-c
 ### Strict existing-account resolution (Step 3, part 2)
 
 The [account service](../src/app/user/services/account.py) adds
-`require_existing_account_user_id(request)` for the future totals endpoint.
+`require_existing_account_user_id(request)` for the totals endpoint.
 It always requires a Keycloak bearer token, even with
 `GUEST_RESTRICTIONS_ENABLED=false`. The older flag-dependent `require_account`
 dependency and existing routes retain their current behavior.
@@ -692,7 +694,7 @@ authentication under either guest flag, verification/access failures, off-loop
 blocking calls, and database-error propagation. SQLite-backed tests exercise
 real account lookup against other-account/guest sessions and verify that
 unlinked accounts are not created or linked.
-No production endpoint or OpenAPI operation is added in this part.
+Part 2 only adds the dependency; the route is described in part 4 below.
 
 ```bash
 poetry run pytest src/app/tests/user/test_account.py -q --no-cov
@@ -703,8 +705,8 @@ poetry run pytest src/app/tests/user/test_account.py -q --no-cov
 The [application adapter](../src/app/environmental_impact/services/account_impact.py)
 exposes `await get_account_impact_response(user_id)`. Supply the WeLearn UUID
 returned by the strict existing-account dependency, never an identity from
-request parameters. The adapter does not authorize its caller; the future
-route must first enforce the dependency from part 2.
+request parameters. The adapter does not authorize its caller; its HTTP route
+first enforces the dependency from part 2.
 
 The [Settings](../src/app/core/config.py) fields are:
 
@@ -740,8 +742,8 @@ impact tables. No worker advisory lock or ingestion permission is required.
 The result passes through the explicit public projection from part 1, preserving
 unavailable, no-usage and known-estimate states, decimal strings, partialness and
 freshness while omitting internal fields. Query failures propagate as bounded
-`ImpactQueryError` values, never an empty/unavailable success fallback; their HTTP
-mapping belongs to the endpoint in part 4. The synchronous totals service stays
+`ImpactQueryError` values, never an empty/unavailable success fallback; the endpoint
+maps them to a generic `503` as described in part 4. The synchronous totals service stays
 independent of application configuration and engine ownership.
 
 The [configuration tests](../src/app/tests/core/test_config.py) and
@@ -753,8 +755,73 @@ execution, engine reuse, disabled/misconfigured reads and error propagation:
 poetry run pytest src/app/tests/core/test_config.py src/app/tests/environmental_impact/test_account_impact.py -q --no-cov
 ```
 
-No HTTP route, OpenAPI operation, migration or live activation is added here.
-Ingestion jobs remain independently disabled/suspended by default.
+Part 3 adds the runtime binding; part 4 adds the route below. No migration or
+live activation is performed. Ingestion jobs remain independently
+disabled/suspended by default.
+
+### Authenticated account-impact endpoint (Step 3, part 4)
+
+The [user router](../src/app/user/api/router.py) exposes:
+
+```text
+GET /api/v1/user/environmental-impact
+X-API-Key: <application API key>
+Authorization: Bearer <Keycloak access token>
+```
+
+The prefix follows `API_V1_STR`. The route always verifies the bearer account
+and resolves its existing WeLearn UUID before invoking the application adapter,
+even when guest restrictions or impact reporting are disabled. Cookies and
+client-supplied identity/source parameters cannot select ownership. No users,
+sessions or login events are created, and no LangSmith call is made.
+The existing limited-access policy, including its first-login Keycloak
+bookkeeping described in part 2, remains unchanged.
+
+| HTTP status | Meaning |
+| --- | --- |
+| `200` | A successful ledger read, including explicit `unavailable`, `no_recorded_usage`, or `recorded_usage` data states. Known stale/partial estimates remain available. |
+| `401` | Missing bearer token (`ACCOUNT_REQUIRED`), invalid/expired bearer token, or invalid application API key. |
+| `403` | Missing application API key, or expired limited account access (`ACCESS_EXPIRED`). |
+| `404` | Verified account has no existing WeLearn link (`ACCOUNT_NOT_LINKED`). |
+| `503` | Linked-account reporting is disabled (`ENVIRONMENTAL_IMPACT_DISABLED`), or a totals/configuration/schema read fails (`ENVIRONMENTAL_IMPACT_UNAVAILABLE`). Existing Keycloak and identity-database unavailability responses also remain `503`. |
+| `500` | Existing identity database programming errors (`DATABASE_ERROR`) or unexpected internal failures; never an empty total. |
+
+`ImpactQueryError` codes are logged as bounded diagnostic codes but never
+returned to the browser. The route translates them into
+`EnvironmentalImpactUnavailableError`, handled by the existing domain-error
+handler. The generic public message does not expose database, schema, source
+or persisted-data details. Genuine source-not-initialized data is a typed
+`200 unavailable`; a failed query is a non-success response.
+
+The [no-store middleware](../src/app/shared/api/no_store.py) sets
+`Cache-Control: private, no-store` on all matched endpoint responses, including
+authentication, unlinked-account, disabled, database and unexpected errors.
+It wraps the existing unexpected-error handler, matches the registered route
+path rather than a proxy's URL prefix, and leaves unrelated routes unchanged.
+Setting a header only in the successful route handler would not protect
+exception responses, especially cacheable `404` results.
+
+The committed [OpenAPI contract](../openapi.json) includes the response model,
+decimal-string bounds, authentication requirements in the route description,
+documented error bodies/statuses and the success cache header. No user UUID or
+environment request parameter is declared. Regenerate through the existing
+OpenAPI exporter whenever this contract changes.
+
+The [route tests](../src/app/tests/environmental_impact/test_impact_api.py) run
+the real authentication dependency, application adapter, projection and error
+handlers against mocked token verification/database boundaries. They cover
+account/source selection, decimal ranges, unavailable/no-usage/stale/partial
+states, bounded errors and no-store behavior, including a proxy root path.
+They do not access live Keycloak, LangSmith or an application database.
+
+```bash
+poetry run pytest src/app/tests/environmental_impact/test_impact_api.py src/app/tests/shared/test_openapi_contract.py -q --no-cov
+```
+
+Reporting remains disabled in all checked-in environments. Enable only after
+the approved source, migration, API read permissions and ingestion pilot are
+verified; adding this route neither activates ingestion nor exposes a frontend
+feature.
 
 ## Covered requests
 

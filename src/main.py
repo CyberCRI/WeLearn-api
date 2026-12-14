@@ -24,6 +24,7 @@ from src.app.shared.api.errors import (
     register_exception_handlers,
 )
 from src.app.shared.api.monitor_requests import MonitorRequestsMiddleware
+from src.app.shared.api.no_store import NoStoreMiddleware
 from src.app.shared.api.openapi import generate_operation_id
 from src.app.shared.domain.responses import ERROR_RESPONSES
 from src.app.shared.infra.security import get_user
@@ -117,6 +118,11 @@ app.add_middleware(AiGeneratedMiddleware)
 
 # added before CORSMiddleware, so it runs inside it: a 500 the client can read
 app.add_middleware(UnhandledErrorMiddleware)
+
+app.add_middleware(
+    NoStoreMiddleware,
+    paths={f"{settings.API_V1_STR}/user/environmental-impact"},
+)
 
 # outside UnhandledErrorMiddleware, so an unhandled error is recorded as the 500
 # it becomes; inside CORSMiddleware, so preflight requests are not recorded
