@@ -2,7 +2,7 @@
 
 This runbook covers model-call attribution (Step 1) and the ingestion building
 blocks added in Step 2. There is no scheduled synchronization, automated
-historical backfill, aggregation, totals endpoint or frontend feature yet.
+historical backfill, totals endpoint or frontend feature yet.
 It is not evidence that privacy approval, live verification or deployment
 has occurred.
 
@@ -295,8 +295,8 @@ If unlocking fails after successful ingestion, the connection is invalidated and
 the command reports `lock_release_failed`; already committed progress is retained.
 The ledger can contain partial, already committed progress beyond the checkpoint;
 do not expose it as a complete cumulative total without the coverage state.
-Scheduling, retry policy/alerts, totals queries and the frontend remain later
-parts; this command is not registered at FastAPI startup.
+Scheduling, retry policy/alerts and the frontend remain later parts;
+this command is not registered at FastAPI startup.
 
 The synchronization tests require an explicitly configured disposable PostgreSQL
 server (`WELEARN_TEST_POSTGRES_URL`, with CREATEDB). Each test creates and removes
@@ -311,6 +311,108 @@ Alembic `MigrationContext.configure(dialect_name="postgresql", opts={"as_sql":
 True, "output_buffer": output})` and `Operations.context(context)`, without
 running the database package's `env.py`; compare output ignoring trailing
 whitespace. Its parity with the canonical migration was verified locally.
+
+### Account totals and coverage (Step 2, part 5)
+
+The internal
+[totals service](../src/app/environmental_impact/services/totals.py) exposes
+`get_account_impact_totals_sync(engine, user_id, environment=..., as_of=...)`.
+Supply an existing SQLAlchemy engine, the **server-resolved WeLearn user UUID**
+(not a Keycloak UUID or client-supplied identity), and a trusted server
+environment. `as_of` is an optional aware clock override; normal calls use UTC
+now. This function does not authenticate or authorize access. Step 3 must resolve
+the current account and call this synchronous function off the ASGI event loop,
+for example through the existing threadpool pattern. No HTTP endpoint is added
+here, and no LangSmith client or application Settings is instantiated.
+
+The [query](../src/app/environmental_impact/infra/totals_queries.py) uses the
+canonical source state for exactly that environment, never a sum across projects
+or environments. Source state, account aggregates and the unallocated-activity
+flag are selected in **one SQL statement** under a read-only transaction. It
+does not acquire the worker's advisory lock, initialize source state, create
+users, or write tables. Schema reflection is shared with the worker; migration
+`1_7_0` remains required. A read role only needs inspection/SELECT access to the
+two impact tables, not the worker's user-row locking permissions.
+
+Personal totals include only rows with all of:
+
+- The selected source, `attribution_status="valid"`,
+  `principal_kind="account"` and the resolved, non-null user link.
+- A model start on/after `coverage_started_at`.
+- A completion strictly before `processed_through`.
+
+Guest history is excluded even when login retained the same WeLearn UUID.
+Unattributed, missing/invalid identity and unknown/deleted user links never
+contribute to personal totals. Committed batches beyond an unchanged checkpoint
+are excluded until the full incremental window succeeds. Corrections to older
+rows can already be visible during an ongoing/failed attempt; the ledger is not
+a versioned snapshot of every earlier import. Review the attempt outcome and
+reconciliation interval alongside the totals.
+
+The [typed result](../src/app/environmental_impact/domain/totals.py) distinguishes:
+
+| `status` | Meaning |
+| --- | --- |
+| `unavailable` | Source state does not exist (`source_not_initialized`), or no window has ever succeeded (`sync_never_succeeded`). `totals`, `partial`, lag and unallocated-activity flag are `null`, not zero/false. Existing attempt metadata is retained when available. |
+| `no_recorded_usage` | A window succeeded, but no eligible account runs were recorded in its covered interval. The observed count is zero; metric bounds remain `null`, not fabricated zero estimates. This does not prove there was no untraced/guest activity. |
+| `recorded_usage` | Eligible account runs exist. Known metric bounds and quality counts are available, even if some or all estimates are missing. |
+
+`totals.observed_run_count` counts model runs, including separate retries and
+recorded model errors with usable estimates, not requests or parent traces.
+For each of `energy_kwh`, `gwp_kgco2e`, and `water_l`, the result contains:
+
+- Decimal `bounds.minimum`/`bounds.maximum`, summing only available estimates.
+  The names fix the canonical units; these ranges are **not statistical
+  confidence intervals**. JSON preserves decimals as strings.
+- `contributing_run_count`, `missing_run_count`, `error_run_count`,
+  `invalid_run_count`, and their derived `unavailable_run_count`.
+- `bounds=null` when there are no contributing estimates. An available estimate
+  of zero instead has zero bounds and a positive contributing count.
+
+Replays do not increase counts/totals; corrections replace earlier contributions.
+PostgreSQL sums unrestricted NUMERIC values, avoiding Python float conversion or
+decimal-context rounding of mixed-magnitude values. Metrics are independent:
+one invalid metric does not discard another available metric from the same run.
+`partial=true` means at least one recorded eligible run lacks at least one
+metric. `partial=false` means the estimates cover those **recorded runs only**;
+it is not a claim that all application activity was traced or allocated.
+
+`coverage` includes tracking start, processed-through boundary, last success,
+last attempt/outcome, bounded failure code and the last fully reconciled interval.
+These timestamps are not interchangeable. `freshness` is:
+
+- `unavailable` before any successful incremental window.
+- `stale` when checkpoint lag exceeds **15 minutes**, the latest attempt failed,
+  or the checkpoint is ahead of the query clock (negative `sync_lag_seconds`).
+- `fresh` otherwise; an ongoing job does not itself make recent coverage stale.
+
+Exactly fifteen minutes remains fresh. A recent reconciliation success cannot
+hide an old incremental checkpoint. Failed/stale jobs retain known totals and
+their explicit freshness warning; they never become an empty successful zero.
+Missing schema, database failures and invalid configuration raise a bounded
+`ImpactQueryError` instead of being reported as uninitialized/no usage.
+
+`has_unallocated_runs` reports whether **any source-wide covered activity** has
+unattributed/invalid/missing attribution or a cleared/unresolved user link. It
+does not allocate that activity to this account, disclose other users' IDs/counts,
+or change this account's observed count/metric-partial flag. Linked guest history
+is separately excluded by policy. The source-wide existence check may scan
+covered source rows; monitor query latency and assess indexing in rollout.
+
+Continue describing these values as estimates **since tracking began**, with
+the processed-through timestamp and coverage limitations, not full environmental
+cost since account creation. The internal result is ready for Step 3's
+authenticated endpoint; it is not yet a browser-facing response contract.
+
+The focused [PostgreSQL tests](../src/app/tests/environmental_impact/test_totals.py)
+reuse the isolated disposable-database fixture and exercise exact mixed-magnitude
+sums, quality counts, identity/source isolation, checkpoint bounds, read-only
+snapshot consistency, correction replay, deleted links and freshness states.
+With `WELEARN_TEST_POSTGRES_URL` explicitly set to a disposable server, run:
+
+```bash
+poetry run pytest src/app/tests/environmental_impact -q --no-cov
+```
 
 ## Covered requests
 

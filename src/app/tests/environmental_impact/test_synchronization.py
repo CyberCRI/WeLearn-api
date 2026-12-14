@@ -1,17 +1,15 @@
 import asyncio
-import os
 import threading
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 
 from src.app.environmental_impact.domain.models import (
@@ -35,43 +33,6 @@ SOURCE = ImpactSource(
     tracking_started_at=NOW - timedelta(days=30),
 )
 USER = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-SCHEMA_SQL = Path(__file__).with_name("fixtures") / "impact_schema_1_7_0.sql"
-
-
-@pytest.fixture
-def database_engine():
-    raw_url = os.getenv("WELEARN_TEST_POSTGRES_URL")
-    if not raw_url:
-        pytest.skip(
-            "Set WELEARN_TEST_POSTGRES_URL to a disposable server with CREATEDB"
-        )
-    url = make_url(raw_url)
-    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT")
-    name = f"welearn_impact_test_{uuid4().hex}"
-    with admin.connect() as connection:
-        connection.execute(sa.text(f'CREATE DATABASE "{name}"'))
-    engine = sa.create_engine(url.set(database=name))
-    try:
-        with engine.begin() as connection:
-            connection.execute(sa.text("CREATE SCHEMA user_related"))
-            connection.execute(
-                sa.text("CREATE TABLE user_related.inferred_user (id UUID PRIMARY KEY)")
-            )
-            for statement in SCHEMA_SQL.read_text().split(";"):
-                if statement.strip():
-                    connection.execute(sa.text(statement))
-            connection.execute(
-                sa.text("INSERT INTO user_related.inferred_user VALUES (:id)"),
-                {"id": USER},
-            )
-        yield engine
-    finally:
-        engine.dispose()
-        try:
-            with admin.connect() as connection:
-                connection.execute(sa.text(f'DROP DATABASE "{name}"'))
-        finally:
-            admin.dispose()
 
 
 class FixtureReader:

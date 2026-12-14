@@ -25,6 +25,9 @@ DiagnosticCode = Annotated[
     str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 ]
 DiagnosticCodes = Annotated[tuple[DiagnosticCode, ...], Field(max_length=32)]
+ImpactEnvironment = Annotated[
+    str, StringConstraints(strict=True, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+]
 Operation = Literal[
     "chat",
     "file_extraction",
@@ -58,9 +61,7 @@ class ImpactSource(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     project_id: UUID
-    environment: Annotated[
-        str, StringConstraints(strict=True, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
-    ]
+    environment: ImpactEnvironment
     tracking_started_at: UTCDateTime
 
 

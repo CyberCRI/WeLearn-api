@@ -20,71 +20,31 @@ from src.app.environmental_impact.domain.synchronization import (
     SyncCounts,
     SyncState,
 )
+from src.app.environmental_impact.infra.impact_tables import (
+    METRICS,
+    ImpactSchemaUnavailableError,
+    reflect_impact_tables,
+)
 
 _LOCK_NAMESPACE = 0x574C494D
-_METRICS = ("energy_kwh", "gwp_kgco2e", "water_l")
-_RUN_FIELDS = {
-    "run_id",
-    "source_id",
-    "trace_id",
-    "operation",
-    "principal_kind",
-    "inferred_user_id",
-    "attribution_status",
-    "started_at",
-    "ended_at",
-    "first_ingested_at",
-    "last_ingested_at",
-    "model_has_error",
-    "normalization_version",
-    "warning_codes",
-    "error_codes",
-    "diagnostic_issues",
-    *(
-        f"{metric}_{field}"
-        for metric in _METRICS
-        for field in ("status", "min", "max", "issue")
-    ),
-}
-_STATE_FIELDS = {
-    "id",
-    "source_endpoint",
-    "project_id",
-    "environment",
-    "coverage_started_at",
-    "processed_through",
-    "last_success_at",
-    "last_attempt_at",
-    "last_outcome",
-    "failure_code",
-    "reconciled_from",
-    "reconciled_through",
-}
 
 
 class ImpactStore:
     def __init__(self, connection: Connection, source: ImpactSource, endpoint: str):
         self.connection = connection
         self.source = source
-        metadata = sa.MetaData()
         try:
-            self.states, self.runs, self.users = (
-                sa.Table(
-                    name,
-                    metadata,
-                    schema="user_related",
-                    autoload_with=connection,
-                    resolve_fks=False,
-                )
-                for name in ("llm_impact_sync_state", "llm_impact_run", "inferred_user")
+            self.states, self.runs = reflect_impact_tables(connection)
+            self.users = sa.Table(
+                "inferred_user",
+                self.states.metadata,
+                schema="user_related",
+                autoload_with=connection,
+                resolve_fks=False,
             )
-        except NoSuchTableError:
+        except (ImpactSchemaUnavailableError, NoSuchTableError):
             raise ImpactSyncError("schema_unavailable") from None
-        if (
-            not _STATE_FIELDS <= set(self.states.c.keys())
-            or not _RUN_FIELDS <= set(self.runs.c.keys())
-            or "id" not in self.users.c
-        ):
+        if "id" not in self.users.c:
             raise ImpactSyncError("schema_unavailable")
         connection.commit()
         with connection.begin():
@@ -195,7 +155,7 @@ class ImpactStore:
             "error_codes": list(run.error_codes),
             "diagnostic_issues": list(run.diagnostic_issues),
         }
-        for metric in _METRICS:
+        for metric in METRICS:
             estimate = getattr(run, metric)
             values.update(
                 {
@@ -241,7 +201,7 @@ class ImpactStore:
             # A null link may have been cleared by deletion. Never restore it.
             if old["inferred_user_id"] is None:
                 values["inferred_user_id"] = None
-        for metric in _METRICS:
+        for metric in METRICS:
             if (
                 old[f"{metric}_status"] == "available"
                 and values[f"{metric}_status"] != "available"
