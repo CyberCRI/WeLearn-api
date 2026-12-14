@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from src.app.shared.domain.impact_attribution import ImpactAttribution
+from src.app.shared.domain.impact_environment import ImpactEnvironment
 
 UTCDateTime = Annotated[
     AwareDatetime, AfterValidator(lambda value: value.astimezone(UTC))
@@ -25,9 +26,6 @@ DiagnosticCode = Annotated[
     str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 ]
 DiagnosticCodes = Annotated[tuple[DiagnosticCode, ...], Field(max_length=32)]
-ImpactEnvironment = Annotated[
-    str, StringConstraints(strict=True, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
-]
 Operation = Literal[
     "chat",
     "file_extraction",

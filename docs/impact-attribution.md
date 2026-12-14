@@ -2,7 +2,8 @@
 
 This runbook covers model-call attribution (Step 1), the ingestion building
 blocks added in Step 2, including opt-in scheduling templates, and the public
-response contract and strict account resolution added in Step 3, parts 1 and 2.
+response contract, strict account resolution and application query adapter added
+in Step 3, parts 1 through 3.
 Scheduled jobs remain disabled/suspended by default; no live historical backfill, totals
 endpoint or frontend feature has been enabled by this implementation.
 It is not evidence that privacy approval, live verification or deployment
@@ -696,6 +697,64 @@ No production endpoint or OpenAPI operation is added in this part.
 ```bash
 poetry run pytest src/app/tests/user/test_account.py -q --no-cov
 ```
+
+### Application configuration and query adapter (Step 3, part 3)
+
+The [application adapter](../src/app/environmental_impact/services/account_impact.py)
+exposes `await get_account_impact_response(user_id)`. Supply the WeLearn UUID
+returned by the strict existing-account dependency, never an identity from
+request parameters. The adapter does not authorize its caller; the future
+route must first enforce the dependency from part 2.
+
+The [Settings](../src/app/core/config.py) fields are:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ENVIRONMENTAL_IMPACT_ENABLED` | `false` | Allow account-impact reads through the application adapter. Does not enable ingestion, tracing or a frontend feature. |
+| `IMPACT_SOURCE_ENVIRONMENT` | Unset (`None`) | Exact, case-sensitive worker/ledger environment. Required when the flag is true; never inferred from `ENV`, the LangSmith project or client input. |
+
+When supplied, the source name must contain 1-64 ASCII letters, digits,
+underscores or hyphens. Settings and ingestion reuse the
+[shared environment type](../src/app/shared/domain/impact_environment.py);
+the existing ingestion import remains available. Enabled reporting without an
+explicit source fails Settings validation before serving requests. This is a
+field-level validation error, not a dump of all application settings.
+The [base Helm values](../k8s/welearn-api/values.yaml) explicitly keep the new
+flag false in all checked-in environments. No source name or worker credentials
+are added to the web configuration.
+
+Disabled adapter calls raise the bounded `EnvironmentalImpactDisabledError`
+(`503 ENVIRONMENTAL_IMPACT_DISABLED` under the existing domain-error handler)
+before initializing the database or querying totals. If Settings validation
+was bypassed and the enabled adapter receives no source, it logs only
+`invalid_configuration` and raises `ImpactQueryError`.
+
+The adapter acquires the existing application `WL_SQL().engine` and calls the
+internal totals service in a single threadpool task, including lazy engine
+initialization. It neither creates per-request engines nor disposes the
+application-owned engine. Existing `PG_*` settings select the database;
+no separate `IMPACT_DATABASE_URL`, LangSmith key or live source call is needed.
+The API database role needs schema inspection and SELECT access to the migrated
+impact tables. No worker advisory lock or ingestion permission is required.
+
+The result passes through the explicit public projection from part 1, preserving
+unavailable, no-usage and known-estimate states, decimal strings, partialness and
+freshness while omitting internal fields. Query failures propagate as bounded
+`ImpactQueryError` values, never an empty/unavailable success fallback; their HTTP
+mapping belongs to the endpoint in part 4. The synchronous totals service stays
+independent of application configuration and engine ownership.
+
+The [configuration tests](../src/app/tests/core/test_config.py) and
+[adapter tests](../src/app/tests/environmental_impact/test_account_impact.py)
+cover opt-in configuration, explicit source selection, off-loop engine/query
+execution, engine reuse, disabled/misconfigured reads and error propagation:
+
+```bash
+poetry run pytest src/app/tests/core/test_config.py src/app/tests/environmental_impact/test_account_impact.py -q --no-cov
+```
+
+No HTTP route, OpenAPI operation, migration or live activation is added here.
+Ingestion jobs remain independently disabled/suspended by default.
 
 ## Covered requests
 

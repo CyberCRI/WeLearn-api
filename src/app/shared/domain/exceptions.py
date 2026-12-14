@@ -98,6 +98,14 @@ class AccountNotLinkedError(WeLearnError):
     default_code = "ACCOUNT_NOT_LINKED"
 
 
+class EnvironmentalImpactDisabledError(WeLearnError):
+    """Raised when account environmental-impact reporting is disabled."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_message = "Environmental impact reporting is disabled"
+    default_code = "ENVIRONMENTAL_IMPACT_DISABLED"
+
+
 class ThreadNotFoundError(WeLearnError):
     """
     Raised when a chat thread is not accessible to the caller. A thread owned

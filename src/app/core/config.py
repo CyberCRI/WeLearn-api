@@ -3,7 +3,10 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from psycopg.conninfo import make_conninfo
+from pydantic import ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.app.shared.domain.impact_environment import ImpactEnvironment
 
 load_dotenv()
 CLIENT_ORIGINS_REGEX: str = os.getenv("CLIENT_ORIGINS_REGEX", "").strip()
@@ -66,6 +69,25 @@ class Settings(BaseSettings):
     LANGSMITH_PROJECT: Optional[str] = None
     LANGSMITH_ENDPOINT: Optional[str] = None
     LANGSMITH_API_KEY: Optional[str] = None
+
+    # serve account environmental-impact estimates from PostgreSQL; does not
+    # enable tracing or the separate ingestion workers
+    ENVIRONMENTAL_IMPACT_ENABLED: bool = False
+    # exact worker/ledger environment, required when reporting is enabled;
+    # deliberately independent of ENV and LANGSMITH_PROJECT
+    IMPACT_SOURCE_ENVIRONMENT: ImpactEnvironment | None = None
+
+    @field_validator("IMPACT_SOURCE_ENVIRONMENT")
+    @classmethod
+    def require_impact_source_environment(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if info.data.get("ENVIRONMENTAL_IMPACT_ENABLED") and value is None:
+            raise ValueError(
+                "IMPACT_SOURCE_ENVIRONMENT is required when "
+                "ENVIRONMENTAL_IMPACT_ENABLED is true"
+            )
+        return value
 
     # PG
     PG_USER: Optional[str] = None
