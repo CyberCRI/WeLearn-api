@@ -3,7 +3,8 @@
 This runbook covers model-call attribution (Step 1), the ingestion building
 blocks added in Step 2, including opt-in scheduling templates, and the public
 response contract, strict account resolution, application adapter and
-authenticated endpoint and isolation tests added in Step 3, parts 1 through 5.
+authenticated endpoint, isolation tests and offline backend readiness checks
+added in Step 3, parts 1 through 6.
 Scheduled jobs remain disabled/suspended and account-impact reporting remains
 disabled by default; no live historical backfill or frontend feature has been
 enabled by this implementation.
@@ -864,6 +865,116 @@ poetry run pytest src/app/tests/environmental_impact/test_impact_api.py -q --no-
 These checks do not certify deployed read-role privileges, production query
 performance or live ingestion. Reporting and scheduling remain disabled pending
 the existing rollout gates.
+
+### Contract and backend readiness (Step 3, part 6)
+
+The committed [OpenAPI contract](../openapi.json) remains the frontend handoff.
+Its existing consistency test must pass alongside the endpoint/response tests.
+There is no new response field, configuration switch or frontend implementation
+in this part.
+
+#### Web database-role preflight
+
+Run [impact-api-readiness.sql](../scripts/impact-api-readiness.sql) using the
+**actual web application's database role and database**, not a superuser,
+migration owner or ingestion role. Supply credentials through the approved
+secret mechanism; the script makes no grants or writes:
+
+```bash
+psql --set=ON_ERROR_STOP=1 --file=scripts/impact-api-readiness.sql
+```
+
+Both rows must report `table_exists`, `schema_usage` and `can_select` as true.
+Any false result blocks enablement. `can_write` should be false for these ledger
+tables; a true result requires a permissions review, not automatic revocation of
+unrelated permissions needed by the rest of the API. This is a result table, not
+an automatic pass/fail exit code. SQL/connection errors stop the script.
+
+The additional totals-query grants, applied only by an authorized database
+administrator after the external migration, are:
+
+```sql
+GRANT USAGE ON SCHEMA user_related TO <approved_web_role>;
+GRANT SELECT ON user_related.llm_impact_sync_state,
+                user_related.llm_impact_run TO <approved_web_role>;
+```
+
+Do not grant ledger mutation rights, worker credentials or LangSmith access to
+serve this endpoint. Keep existing API permissions, including the identity
+lookup's reads of `inferred_user.id` and `inferred_user.keycloak_id`.
+The preflight checks the additional ledger permissions, not every existing API
+permission or migration column/index. Follow it with the authenticated smoke
+checks below to verify the complete request path.
+
+The [readiness tests](../src/app/tests/environmental_impact/test_readiness.py)
+switch the production web driver to a unique, non-superuser role with only
+schema usage and ledger SELECT grants. They run the real reflected totals query,
+verify PostgreSQL rejects INSERT/UPDATE/DELETE/TRUNCATE, and confirm revoked
+SELECT produces a bounded query failure rather than unavailable/zero data.
+They also execute the preflight against readable, denied and missing tables.
+Only disposable test databases/roles are created, and both are cleaned up.
+Their administrative test connection needs `CREATEROLE` as well as `CREATEDB`;
+the web role does not.
+
+#### Repeatable synthetic latency baseline
+
+The same tests seed 100,001 valid, covered runs: 10,001 belong to a heavy account,
+90 each belong to 1,000 other accounts, and an empty account has no runs.
+There are no unallocated runs, so the existing internal source-wide unallocated
+check must exhaust its covered source. This includes that cost rather than
+benchmarking only the user-index lookup. Existing migration indexes are used;
+no benchmark-only index or query shortcut is added.
+
+```bash
+PYTHON_DOTENV_DISABLED=1 \
+WELEARN_TEST_POSTGRES_URL='postgresql+psycopg://user:password@127.0.0.1:port/postgres' \
+poetry run pytest src/app/tests/environmental_impact/test_readiness.py \
+  src/app/tests/shared/test_openapi_contract.py -q --no-cov -rP
+```
+
+The test prints bounded, identifier-free measurements and records them as pytest
+properties: 20 serial samples per account shape, p50/p95 total service-query
+time including reflection, and SQL execution time/buffer counts from
+`EXPLAIN (ANALYZE, BUFFERS)`. This is not JWT/HTTP latency or a cold-cache/load
+test. Local PostgreSQL 16 results on 2026-12-14, using `psycopg2`:
+
+| Account shape | Observed runs | Query p50 / p95 (ms) | SQL execution (ms) |
+| --- | ---: | ---: | ---: |
+| Typical | 90 | 40.26 / 63.76 | 11.780 |
+| Heavy | 10,001 | 46.08 / 50.41 | 18.422 |
+| Empty | 0 | 36.64 / 46.18 | 11.571 |
+
+These are shared-host synthetic observations, not a production SLO or capacity
+claim; all measured plans had zero shared read blocks. Timing is reported, not
+asserted against an arbitrary CI threshold. Larger source histories can increase
+the source-wide check's cost even for empty accounts.
+
+#### Enablement checklist and frontend handoff
+
+- [ ] Complete the existing privacy, external migration, ingestion/pilot,
+  scheduling and monitoring gates; record the approved source and coverage start.
+- [ ] Run the preflight as the deployed API role; have the database owner review
+  any ledger write rights. Do not copy test administrative privileges to the API.
+- [ ] On approved staging data, measure full authenticated HTTP p50/p95, query
+  plans and buffer/I/O behavior for typical, heavy and empty accounts at expected
+  source size and concurrent ingestion/request load. Agree and record a latency
+  budget with the service owner before enabling; local timings are not acceptance.
+  Keep raw plans/identifiers in restricted operational evidence.
+- [ ] Confirm the explicit `IMPACT_SOURCE_ENVIRONMENT`, applied schema/indexes,
+  last successful checkpoint and fifteen-minute freshness against the selected
+  source. Missing schema/permissions must return a generic `503`, not zero totals.
+- [ ] Enable `ENVIRONMENTAL_IMPACT_ENABLED` only through the approved staging
+  deployment. Smoke-test two synthetic linked accounts, a guest, an unlinked
+  account and failure responses; verify identity isolation and `private, no-store`.
+- [ ] Hand off the matching committed OpenAPI schema to Step 4 for generated
+  client types. Keep the frontend flag off until end-to-end approval; display
+  estimated impact since tracking began, never an unsupported lifetime total.
+
+Rollback the endpoint by disabling `ENVIRONMENTAL_IMPACT_ENABLED` and restarting
+web replicas through the approved deployment process. Disable the frontend flag
+if present. Preserve the ledger/checkpoints; worker suspension and tracing
+rollback are separate controls described above. No deployed privileges,
+scheduling or reporting flags were changed by these offline checks.
 
 ## Covered requests
 
