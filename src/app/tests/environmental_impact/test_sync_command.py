@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -98,7 +99,11 @@ def test_success_closes_owned_resources_and_outputs_only_bounded_summary(capsys)
     assert reader.call_args.kwargs["api_key"].get_secret_value() == "private-source-key"
     assert synchronize.await_args.kwargs["as_of"].tzinfo is not None
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == result.model_dump(mode="json")
+    report = json.loads(captured.out)
+    assert report.pop("environment") == "test"
+    assert report.pop("reported_at")
+    assert report.pop("sync_lag_seconds") is None
+    assert report == result.model_dump(mode="json")
     assert not captured.err
     assert "private" not in captured.out
 
@@ -139,3 +144,41 @@ def test_env_file_cannot_supply_job_credentials(tmp_path):
         "status": "failed",
         "code": "missing_job_credentials",
     }
+
+
+def test_cancellation_has_a_bounded_nonzero_report_and_closes_resources(capsys):
+    with patch.object(command, "create_engine") as engine, patch(READER) as reader:
+        with patch(SYNC, new_callable=AsyncMock, side_effect=asyncio.CancelledError):
+            assert command.main(ARGS) == 130
+    engine.return_value.dispose.assert_called_once()
+    reader.return_value.__aexit__.assert_awaited_once()
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert json.loads(captured.err) == {"status": "failed", "code": "cancelled"}
+
+
+def test_sigterm_cancels_the_worker_in_an_isolated_process():
+    code = """
+import asyncio
+import os
+import signal
+from unittest.mock import patch
+from src.app.environmental_impact import sync as command
+async def waiting_job(*args, **kwargs):
+    asyncio.get_running_loop().call_soon(os.kill, os.getpid(), signal.SIGTERM)
+    await asyncio.sleep(60)
+with patch.object(command, "create_engine"):
+    with patch("src.app.environmental_impact.infra.langsmith_reader.LangSmithImpactReader"):
+        with patch("src.app.environmental_impact.services.synchronization.synchronize_once", waiting_job):
+            raise SystemExit(command.main(ARGS))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", f"ARGS = {ARGS!r}\n{code}"],
+        text=True,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert completed.returncode == 130
+    assert not completed.stdout
+    assert json.loads(completed.stderr) == {"status": "failed", "code": "cancelled"}

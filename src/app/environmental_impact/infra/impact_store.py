@@ -29,6 +29,30 @@ from src.app.environmental_impact.infra.impact_tables import (
 _LOCK_NAMESPACE = 0x574C494D
 
 
+def _record_quality(run: NormalizedImpactRun, counts: SyncCounts) -> None:
+    if run.attribution_status == "missing":
+        counts.missing_attribution += 1
+    elif run.attribution_status == "invalid":
+        counts.invalid_attribution += 1
+    elif (
+        run.attribution is not None and run.attribution.principal_kind == "unattributed"
+    ):
+        counts.unattributed += 1
+    for estimate, quality in (
+        (run.energy_kwh, counts.energy_kwh),
+        (run.gwp_kgco2e, counts.gwp_kgco2e),
+        (run.water_l, counts.water_l),
+    ):
+        if estimate.status == "available":
+            quality.available += 1
+        elif estimate.status == "missing":
+            quality.missing += 1
+        elif estimate.status == "error":
+            quality.error += 1
+        else:
+            quality.invalid += 1
+
+
 class ImpactStore:
     def __init__(self, connection: Connection, source: ImpactSource, endpoint: str):
         self.connection = connection
@@ -75,7 +99,11 @@ class ImpactStore:
             ):
                 raise ImpactSyncError("source_configuration_mismatch")
             self.state = SyncState.model_validate(
-                {"source_id": row["id"], "processed_through": row["processed_through"]}
+                {
+                    "source_id": row["id"],
+                    "processed_through": row["processed_through"],
+                    "last_success_at": row["last_success_at"],
+                }
             )
 
     def start(self) -> None:
@@ -119,11 +147,23 @@ class ImpactStore:
         else:
             values["processed_through"] = window.completed_before
         with self.connection.begin():
-            self.connection.execute(
-                self.states.update()
-                .where(self.states.c.id == self.state.source_id)
-                .values(**values)
+            row = (
+                self.connection.execute(
+                    self.states.update()
+                    .where(self.states.c.id == self.state.source_id)
+                    .values(**values)
+                    .returning(
+                        self.states.c.processed_through, self.states.c.last_success_at
+                    )
+                )
+                .mappings()
+                .one()
             )
+        self.state = SyncState(
+            source_id=self.state.source_id,
+            processed_through=row["processed_through"],
+            last_success_at=row["last_success_at"],
+        )
 
     def knows_run(self, run_id: UUID) -> bool:
         with self.connection.begin():
@@ -280,6 +320,7 @@ class ImpactStore:
                     and values["inferred_user_id"] is None
                 ):
                     counts.unlinked += 1
+                _record_quality(run, counts)
         return counts
 
 

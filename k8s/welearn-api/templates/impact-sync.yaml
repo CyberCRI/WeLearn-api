@@ -1,0 +1,116 @@
+{{- if .Values.impactSync.enabled }}
+{{- $job := .Values.impactSync }}
+{{- $environment := required "impactSync.source.environment is required" $job.source.environment }}
+{{- $endpoint := required "impactSync.source.endpoint is required" $job.source.endpoint }}
+{{- $project := required "impactSync.source.projectId is required" $job.source.projectId }}
+{{- $tracking := required "impactSync.source.trackingStartedAt is required" $job.source.trackingStartedAt }}
+{{- $secret := required "impactSync.secretName is required" $job.secretName }}
+{{- $name := tpl .Values.fullName . }}
+{{- range $mode, $settings := dict "incremental" $job.incremental "reconciliation" $job.reconciliation }}
+{{- if gt (len (printf "%s-impact-%s" $name $mode)) 52 }}
+{{- fail "impact CronJob names must be at most 52 characters; shorten fullName" }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-impact-%s" $name $mode | quote }}
+  labels:
+    app.kubernetes.io/name: welearn-impact-sync
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/part-of: welearn
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+spec:
+  schedule: {{ $settings.schedule | quote }}
+  timeZone: Etc/UTC
+  suspend: {{ $job.suspend }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: {{ $settings.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: welearn-impact-sync
+            app.kubernetes.io/component: worker
+            app.kubernetes.io/part-of: welearn
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: impact-sync
+              image: {{ tpl (printf "%s/%s:%s" $.Values.image.repository $.Values.image.path $.Values.image.tag) $ | quote }}
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "src.app.environmental_impact.sync"]
+              args:
+                - --environment
+                - {{ $environment | quote }}
+                - --endpoint
+                - {{ $endpoint | quote }}
+                - --project-id
+                - {{ $project | quote }}
+                - --tracking-start
+                - {{ $tracking | quote }}
+                {{- with $job.source.workspaceId }}
+                - --workspace-id
+                - {{ . | quote }}
+                {{- end }}
+                {{- if eq $mode "reconciliation" }}
+                - --reconcile-days
+                - {{ $settings.days | quote }}
+                {{- end }}
+              env:
+                - name: IMPACT_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secret | quote }}
+                      key: IMPACT_DATABASE_URL
+                - name: IMPACT_LANGSMITH_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $secret | quote }}
+                      key: IMPACT_LANGSMITH_API_KEY
+                - name: PYTHON_DOTENV_DISABLED
+                  value: "1"
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: LANGSMITH_TRACING
+                  value: "false"
+                - name: LANGSMITH_TRACING_V2
+                  value: "false"
+                - name: LANGCHAIN_TRACING
+                  value: "false"
+                - name: LANGCHAIN_TRACING_V2
+                  value: "false"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml $job.resources | nindent 16 }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-impact" $name | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: welearn-impact-sync
+  policyTypes: [Ingress]
+  ingress: []
+{{- end }}

@@ -47,7 +47,14 @@ class ImpactReader(Protocol):
 
 
 def _record_failure(store: ImpactStore, code: str, counts: SyncCounts) -> None:
-    logger.error("impact_sync_failed code=%s counts=%s", code, counts.model_dump())
+    logger.error(
+        "impact_sync_failed environment=%s code=%s processed_through=%s last_success_at=%s counts=%s",
+        store.source.environment,
+        code,
+        store.state.processed_through,
+        store.state.last_success_at,
+        counts.model_dump(),
+    )
     try:
         store.fail(code)
     except (ImpactSyncError, SQLAlchemyError):
@@ -110,10 +117,7 @@ async def _ingest_window(
 
     def flush() -> None:
         written = store.write_batch(batch)
-        counts.inserted += written.inserted
-        counts.updated += written.updated
-        counts.unchanged += written.unchanged
-        counts.unlinked += written.unlinked
+        counts.add_committed(written)
         batch.clear()
 
     async for candidate in reader.read_window(window):
@@ -155,6 +159,9 @@ async def synchronize_once(
     mode: Literal["incremental", "reconciliation"] = (
         "reconciliation" if is_reconciliation else "incremental"
     )
+    logger.info(
+        "impact_sync_attempt environment=%s mode=%s", reader.source.environment, mode
+    )
     counts = SyncCounts()
     with locked_impact_store(
         engine, source=reader.source, endpoint=reader.endpoint
@@ -168,6 +175,7 @@ async def synchronize_once(
                 window=None,
                 processed_through=checkpoint,
                 counts=counts,
+                last_success_at=store.state.last_success_at,
             )
         store.start()
         try:
@@ -193,8 +201,14 @@ async def synchronize_once(
                 checkpoint if is_reconciliation else window.completed_before
             ),
             counts=counts,
+            last_success_at=store.state.last_success_at,
         )
         logger.info(
-            "impact_sync_completed mode=%s counts=%s", mode, counts.model_dump()
+            "impact_sync_completed environment=%s mode=%s processed_through=%s last_success_at=%s counts=%s",
+            reader.source.environment,
+            mode,
+            result.processed_through,
+            result.last_success_at,
+            counts.model_dump(),
         )
         return result

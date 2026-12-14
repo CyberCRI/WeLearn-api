@@ -1,8 +1,9 @@
 # Environmental-impact attribution: contract and rollout
 
 This runbook covers model-call attribution (Step 1) and the ingestion building
-blocks added in Step 2. There is no scheduled synchronization, automated
-historical backfill, totals endpoint or frontend feature yet.
+blocks added in Step 2, including opt-in scheduling templates. Scheduled jobs
+remain disabled/suspended by default; no live historical backfill, totals
+endpoint or frontend feature has been enabled by this implementation.
 It is not evidence that privacy approval, live verification or deployment
 has occurred.
 
@@ -286,8 +287,8 @@ job of either mode, not the age of the incremental boundary. Retention gaps and
 corrections older than the reconciliation window still require an approved
 historical run and retained LangSmith traces.
 
-Read/normalization/database failures and cancellation preserve the prior
-checkpoint and success timestamp. If failure status cannot be saved, the job
+Read/normalization/database failures and cancellation before window completion
+preserve the prior checkpoint and success timestamp. If failure status cannot be saved, the job
 still fails and logs `impact_sync_failure_state_unavailable`; status may remain
 `running`. Unexpected process death can likewise leave `running`; the session
 lock is released when its PostgreSQL connection dies, allowing safe replay.
@@ -295,8 +296,9 @@ If unlocking fails after successful ingestion, the connection is invalidated and
 the command reports `lock_release_failed`; already committed progress is retained.
 The ledger can contain partial, already committed progress beyond the checkpoint;
 do not expose it as a complete cumulative total without the coverage state.
-Scheduling, retry policy/alerts and the frontend remain later parts;
-this command is not registered at FastAPI startup.
+Scheduling and bounded job retries are defined below. Alert routing and
+production enablement require operator approval; the frontend is a later step.
+This command is not registered at FastAPI startup.
 
 The synchronization tests require an explicitly configured disposable PostgreSQL
 server (`WELEARN_TEST_POSTGRES_URL`, with CREATEDB). Each test creates and removes
@@ -413,6 +415,192 @@ With `WELEARN_TEST_POSTGRES_URL` explicitly set to a disposable server, run:
 ```bash
 poetry run pytest src/app/tests/environmental_impact -q --no-cov
 ```
+
+### Scheduling and operational rollout (Step 2, part 6)
+
+The [worker template](../k8s/welearn-api/templates/impact-sync.yaml) adds two
+independent CronJobs using the **same API image/revision**, not a scheduler in
+each web replica. [Default values](../k8s/welearn-api/values.yaml) set
+`impactSync.enabled=false` and `impactSync.suspend=true`. No checked-in
+environment overlay enables either job. Setting `enabled=true` renders the
+jobs **still suspended** until a separately reviewed `suspend=false` change.
+The [values schema](../k8s/welearn-api/values.schema.json) rejects invalid flag
+types, missing source configuration, malformed UUIDs, credential-bearing
+endpoints and naive tracking timestamps before rendering.
+
+| Job | UTC schedule | Scope | Maximum job lifetime |
+| --- | --- | --- | --- |
+| `<fullName>-impact-incremental` | Every five minutes | Two-minute settlement, fifteen-minute overlap | 900 seconds |
+| `<fullName>-impact-reconciliation` | Daily at 03:17 | Previous seven days ending at the committed checkpoint | 3600 seconds |
+
+Both use `concurrencyPolicy: Forbid`, `restartPolicy: Never`, a five-minute
+missed-start deadline and **two Job retries** (normally three failed attempts;
+infrastructure replacement can create additional Pods within the job deadline).
+The reader still performs its own bounded request retries. Forbid applies
+within each CronJob, not across the two jobs or manually created Jobs; the
+existing PostgreSQL advisory lock provides cross-job exclusion. Lock contention
+exits 75 and is retried within the same limits, not treated as an empty success.
+A long reconciliation can delay incremental progress past the fifteen-minute
+freshness threshold; monitor and tune the schedules/runtime after the pilot.
+No older-period reconciliation is scheduled automatically.
+
+The job command overrides the image's web/secrets entrypoint and directly runs
+the one-shot Python module. It receives **only** two credential keys from the
+externally provisioned `impactSync.secretName` Secret:
+`IMPACT_DATABASE_URL` and `IMPACT_LANGSMITH_API_KEY`. The chart does not create
+this Secret or reuse the API's general configuration/secrets. Source environment,
+endpoint, project UUID and tracking start must all be explicitly approved and
+supplied under `impactSync.source`; optional workspace ID is supported.
+Secrets must never be embedded in source values or command arguments.
+
+Worker Pods have separate labels so the API Service and API-specific scheduling
+rules do not select them. They run as UID/GID 1000, with a read-only root
+filesystem, no service-account token, no capabilities, no API probes, no model
+share and no web-secret volumes. Worker ingress is denied. Egress is **not**
+restricted by this chart's worker policy: the namespace/network owner must
+approve DNS, the database destination and the selected LangSmith HTTPS origin,
+including any stricter namespace-wide policy. Tracing is explicitly disabled in
+worker environment variables. Resource requests/limits are separate from the
+web server and must be measured in the approved pilot.
+
+#### Visibility and incident handling
+
+Successful CLI JSON now also includes `environment`, `reported_at`,
+`last_success_at` and completion-time `sync_lag_seconds`. Per-attempt counters
+include fetched/inserted/updated/unchanged/rejected/unlinked, explicit
+unattributed/missing-attribution/invalid-attribution observations, and independent
+available/missing/error/invalid counts for each metric. Only committed batch
+observations contribute to write/quality counts, including on failure.
+Replayed rows are observations again, **not additional lifetime calls**.
+Never use these overlapping attempt counters as distinct ledger totals or as
+personal cost totals.
+
+Collect stdout JSON and bounded stderr diagnostics in the approved log sink,
+grouped only by environment, mode, operation/status where appropriate and failure
+code. Do not label or index monitoring series by user/run/trace/session UUID,
+tokens or source contents. SDK HTTP/SQL debug logging must remain disabled.
+Authentication/permission/rate-limit failures retain their bounded reader codes.
+SIGTERM requests cooperative cancellation, closes owned resources and returns
+130 with `cancelled`; cancellation is processed at an await boundary. Kubernetes
+allows thirty seconds of termination grace. Force-kill, unavailable DB, or death
+while a synchronous batch is executing can leave `running`; do not infer an
+active worker from that field alone. Cleanup failure/termination **after** a
+completed commit can report failure with progress already advanced: replay,
+never reset the checkpoint.
+
+The [read-only operations queries](../scripts/impact-sync-status.sql) provide:
+
+1. Cheap source health: always one row for the requested environment, explicit
+   missing/uninitialized state, checkpoint lag, last success/attempt/failure,
+   reconciliation lag and whether the last interval covered seven days (clamped
+   to tracking start).
+2. A lower-frequency durable census of covered ledger rows and missing/error/
+   invalid estimates and attribution, without outputting any user/run UUID.
+   Before first success, it returns no census rows, not a zero-success summary.
+
+Run them through an approved read-only connection and secret mechanism:
+
+```bash
+psql --set=ON_ERROR_STOP=1 --set=environment=staging \
+  --file=scripts/impact-sync-status.sql
+```
+
+Attach these checks to the existing monitoring/alerting system **before**
+unsuspending production. This repository does not provision an alert receiver
+or assert that a dashboard/scraper exists:
+
+- Alert on a missing expected source, never-successful source after bootstrap,
+  a failed latest attempt, negative checkpoint lag, or lag over fifteen minutes.
+  Reconciliation success must not mask stale incremental progress.
+- Alert on missing/incomplete seven-day reconciliation or an endpoint older
+  than twenty-six hours after the initial bootstrap. A narrow manual interval
+  does not satisfy the seven-day check. If changing `reconciliation.days`,
+  review this check and the retention policy together.
+- Route failed/deadline-exceeded/OOM Jobs to the job owner, and investigate
+  sustained lock contention. Do not solve it by removing the advisory lock.
+- Establish pilot quality-rate baselines before enabling alerts for increasing
+  unattributed, missing, invalid or estimation-error shares. Empty denominators
+  mean **no data**, not perfect coverage. Use the durable census for distinct
+  model-run denominators, not overlapping job observations.
+
+| Failure | Operator response |
+| --- | --- |
+| Authentication/permission/configuration | Suspend jobs, verify approved endpoint/project/workspace and read-key access; rotate the job-only Secret through the secret manager. Do not fall back to another project or tracing key. |
+| Rate limit/transient source failure | Let bounded retries finish; review provider guidance, schedule and source retention. A failed query must not advance coverage. |
+| Schema or DB access | Confirm migration `1_7_0`, job-role privileges and direct/session-pool connectivity; never use transaction pooling for the worker. |
+| Attribution/provenance conflict or disappearing estimate | Stop promotion and investigate/correct the source through the approved procedure. Never force-overwrite contributions, relabel the source, or delete known rows to make the job pass. |
+| Deadline/OOM/repeated backlog | Inspect job duration, batch size and memory; approve adjusted resource/deadline values or an isolated longer bootstrap. Repeating an oversized window can otherwise time out at the same point indefinitely. |
+
+#### Release gates and staged enablement
+
+No cluster, live LangSmith project or application database was modified by these
+changes. Keep the following unchecked in the release record until evidenced:
+
+- [ ] Privacy/environment owner approves the exact project, endpoint, workspace,
+  tracking start, retention, Secret and image revision; synthetic staging traffic
+  is isolated from real users and mirrored projects.
+- [ ] Database owner deploys migration `1_7_0`, verifies deletion behavior and
+  grants least privilege. Use a direct/session-pooled psycopg URL and a
+  project-scoped read-only LangSmith key.
+- [ ] Render the **full chart**, including its existing private `common`
+  dependency, in the approved release environment and validate cluster admission.
+  The cluster must support `batch/v1` CronJobs and `.spec.timeZone` (Kubernetes
+  1.27+). Verify image pull access, UID 1000/read-only filesystem compatibility,
+  namespace egress, resource budget and log collection.
+- [ ] Configure source/Secret values with `enabled=true`, **keep
+  `suspend=true`**, and review the rendered command, immutable image revision,
+  namespace and source binding before any execution.
+- [ ] Create one explicitly approved manual staging Job from the incremental
+  CronJob while both schedules remain suspended. Allow an appropriately reviewed
+  bootstrap deadline for retained history; manual Jobs are still source-locked.
+- [ ] Verify reception and account/guest/unattributed metadata on synthetic
+  covered model calls. Compare distinct run IDs in restricted evidence with the
+  ledger and per-account internal totals, checking ranges and unavailable
+  metrics. Do not publish IDs or trace exports in the release record.
+- [ ] Repeat/replay ingestion without increased durable counts, simulate a
+  partial-window source outage, retry safely, and verify late completion/metadata
+  recovery with the daily reconciliation command. Confirm source/account
+  isolation, no guest promotion and no deleted-user relinking.
+- [ ] Wire and exercise alerts, including failed source access, fifteen-minute
+  staleness and missing/incomplete reconciliation. Record the owner and
+  escalation route; no monitoring labels may contain personal identifiers.
+- [ ] Observe staging at the five-minute/daily cadence, measure timing/memory/
+  query load and tune only reviewed operational values. Then separately approve
+  production source/Secret values and unsuspension.
+
+Suspend **both** CronJobs to stop new scheduled work. Suspension does not stop
+already running Jobs; inspect and stop only explicitly identified worker Jobs
+through the approved process. Preserve the ledger and source state, revert only
+to a compatible image if required, and record the coverage gap. On resumption,
+use replay/reconciliation within source retention; do not clear checkpoints or
+guess historical ownership. Disabling these workers does not disable the API's
+separate tracing instrumentation or erase existing remote traces.
+
+#### Offline verification
+
+CI installs pinned Helm `v3.20.2` and requires render checks, alongside the
+existing PostgreSQL 16 integration suite. The Helm tests render the **exact
+worker template, schema and actual base/environment values** in an isolated
+chart without downloading the unrelated private web-chart dependency. They
+verify all checked-in environments stay disabled, enabled jobs remain suspended,
+invalid source/flag types fail, images/credentials are isolated, schedules and
+runtime bounds are correct, and explicit unsuspension/workspace overrides work.
+This is not a claim that the full private chart or a live cluster was validated.
+
+The operations tests validate committed observation counters versus durable
+census counts and unavailable source health on PostgreSQL. Signal tests exercise
+real SIGTERM in a disposable subprocess. Existing normalization, SDK pagination,
+retry, replay, correction, user-deletion, totals and freshness checks remain part
+of the same suite. Set `HELM_BINARY` if Helm is session-local and
+`WELEARN_TEST_POSTGRES_URL` to an explicitly disposable server, then run:
+
+```bash
+poetry run pytest src/app/tests/environmental_impact -q --no-cov
+```
+
+Production Step 2 acceptance requires the approved live pilot, enabled scheduling
+and exercised monitoring above, not merely these offline tests. Step 3's
+authenticated totals endpoint and the frontend remain out of scope.
 
 ## Covered requests
 

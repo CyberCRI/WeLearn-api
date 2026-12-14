@@ -1,5 +1,30 @@
 fullName: welearn-api
 
+# Independent workers; enabling requires approved source configuration and Secret.
+impactSync:
+  enabled: false
+  suspend: true
+  secretName: ""
+  source:
+    environment: ""
+    endpoint: ""
+    projectId: ""
+    trackingStartedAt: ""
+    workspaceId: ""
+  incremental:
+    schedule: "*/5 * * * *"
+    activeDeadlineSeconds: 900
+  reconciliation:
+    schedule: "17 3 * * *"
+    days: 7
+    activeDeadlineSeconds: 3600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
 commonLabels:
   app.kubernetes.io/name: welearn-api
   app.kubernetes.io/component: api

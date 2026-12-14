@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "impactSync": {
+      "type": "object",
+      "required": ["enabled", "suspend"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "suspend": {"type": "boolean"},
+        "secretName": {"type": "string"},
+        "source": {
+          "type": "object",
+          "properties": {
+            "environment": {"type": "string"},
+            "endpoint": {"type": "string"},
+            "projectId": {"type": "string"},
+            "trackingStartedAt": {"type": "string"},
+            "workspaceId": {"type": "string"}
+          }
+        },
+        "incremental": {
+          "type": "object",
+          "properties": {
+            "schedule": {"type": "string", "minLength": 1},
+            "activeDeadlineSeconds": {"type": "integer", "minimum": 30}
+          }
+        },
+        "reconciliation": {
+          "type": "object",
+          "properties": {
+            "schedule": {"type": "string", "minLength": 1},
+            "days": {"type": "integer", "minimum": 1},
+            "activeDeadlineSeconds": {"type": "integer", "minimum": 30}
+          }
+        }
+      },
+      "if": {"properties": {"enabled": {"const": true}}},
+      "then": {
+        "required": ["secretName", "source"],
+        "properties": {
+          "secretName": {"minLength": 1},
+          "source": {
+            "required": ["environment", "endpoint", "projectId", "trackingStartedAt"],
+            "properties": {
+              "environment": {"pattern": "^[a-zA-Z0-9_-]{1,64}$"},
+              "endpoint": {"pattern": "^https?://[^\\s/@?#]+/?$"},
+              "projectId": {"format": "uuid"},
+              "trackingStartedAt": {"format": "date-time"},
+              "workspaceId": {
+                "anyOf": [{"const": ""}, {"format": "uuid"}]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

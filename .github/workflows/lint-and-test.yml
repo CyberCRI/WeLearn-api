@@ -28,12 +28,17 @@ jobs:
       POETRY_CACHE_DIR: /tmp/poetry-cache
       POETRY_NO_INTERACTION: 1
       WELEARN_TEST_POSTGRES_URL: postgresql+psycopg://postgres:impact_test_only@postgres:5432/postgres
+      HELM_REQUIRED: "1"
     steps:
       - name: Install system packages
         run: apt-get update && apt-get install -y --no-install-recommends make git
 
       # devops-toolbox (private submodule) is only used by the image entrypoint
       - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.20.2
 
       - name: Cache Poetry packages and virtualenv
         uses: actions/cache@v4

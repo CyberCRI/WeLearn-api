@@ -26,6 +26,13 @@ class SyncOptions(BaseModel):
     reconcile_days: Annotated[int, Field(strict=True, gt=0)] | None = None
 
 
+class MetricSyncCounts(BaseModel):
+    available: int = 0
+    missing: int = 0
+    error: int = 0
+    invalid: int = 0
+
+
 class SyncCounts(BaseModel):
     fetched: int = 0
     inserted: int = 0
@@ -33,6 +40,30 @@ class SyncCounts(BaseModel):
     unchanged: int = 0
     rejected: int = 0
     unlinked: int = 0
+    unattributed: int = 0
+    missing_attribution: int = 0
+    invalid_attribution: int = 0
+    energy_kwh: MetricSyncCounts = Field(default_factory=MetricSyncCounts)
+    gwp_kgco2e: MetricSyncCounts = Field(default_factory=MetricSyncCounts)
+    water_l: MetricSyncCounts = Field(default_factory=MetricSyncCounts)
+
+    def add_committed(self, batch: "SyncCounts") -> None:
+        self.inserted += batch.inserted
+        self.updated += batch.updated
+        self.unchanged += batch.unchanged
+        self.unlinked += batch.unlinked
+        self.unattributed += batch.unattributed
+        self.missing_attribution += batch.missing_attribution
+        self.invalid_attribution += batch.invalid_attribution
+        for current, incoming in (
+            (self.energy_kwh, batch.energy_kwh),
+            (self.gwp_kgco2e, batch.gwp_kgco2e),
+            (self.water_l, batch.water_l),
+        ):
+            current.available += incoming.available
+            current.missing += incoming.missing
+            current.error += incoming.error
+            current.invalid += incoming.invalid
 
 
 class SyncResult(BaseModel):
@@ -43,6 +74,7 @@ class SyncResult(BaseModel):
     window: ImpactReadWindow | None
     processed_through: UTCDateTime | None
     counts: SyncCounts
+    last_success_at: UTCDateTime | None = None
 
 
 class SyncState(BaseModel):
@@ -50,3 +82,4 @@ class SyncState(BaseModel):
 
     source_id: UUID
     processed_through: UTCDateTime | None
+    last_success_at: UTCDateTime | None = None

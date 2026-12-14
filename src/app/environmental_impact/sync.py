@@ -4,13 +4,14 @@ import argparse
 import asyncio
 import json
 import os
+import signal
 import sys
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import create_engine
-from sqlalchemy.engine import make_url
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 from src.app.environmental_impact.domain.models import ImpactReadWindow, ImpactSource
@@ -38,15 +39,58 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+async def _run_job(
+    engine: Engine,
+    source: ImpactSource,
+    args: argparse.Namespace,
+    api_key: SecretStr,
+    options: SyncOptions,
+    reconciliation: ImpactReadWindow | None,
+) -> str:
+    from src.app.environmental_impact.infra.langsmith_reader import (
+        LangSmithImpactReader,
+    )
+    from src.app.environmental_impact.services.synchronization import synchronize_once
+
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    assert task is not None
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    try:
+        async with LangSmithImpactReader(
+            source=source,
+            endpoint=args.endpoint,
+            api_key=api_key,
+            workspace_id=args.workspace_id,
+        ) as reader:
+            result = await synchronize_once(
+                engine,
+                reader,
+                as_of=datetime.now(UTC),
+                options=options,
+                reconciliation=reconciliation,
+            )
+            reported_at = datetime.now(UTC)
+            report = result.model_dump(mode="json")
+            report.update(
+                environment=source.environment,
+                reported_at=reported_at.isoformat(),
+                sync_lag_seconds=(
+                    (reported_at - result.processed_through).total_seconds()
+                    if result.processed_through is not None
+                    else None
+                ),
+            )
+            return json.dumps(report)
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _arguments(argv)
     # Shared logging normally loads .env; a standalone job must use only explicit env.
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
-    from src.app.environmental_impact.infra.langsmith_reader import (
-        ImpactReadError,
-        LangSmithImpactReader,
-    )
-    from src.app.environmental_impact.services.synchronization import synchronize_once
+    from src.app.environmental_impact.infra.langsmith_reader import ImpactReadError
 
     try:
         source = ImpactSource(
@@ -85,24 +129,18 @@ def main(argv: list[str] | None = None) -> int:
             url, echo=False, hide_parameters=True, pool_size=1, max_overflow=0
         )
         try:
-
-            async def run() -> str:
-                async with LangSmithImpactReader(
-                    source=source,
-                    endpoint=args.endpoint,
-                    api_key=SecretStr(api_key),
-                    workspace_id=args.workspace_id,
-                ) as reader:
-                    result = await synchronize_once(
+            print(
+                asyncio.run(
+                    _run_job(
                         engine,
-                        reader,
-                        as_of=datetime.now(UTC),
-                        options=options,
-                        reconciliation=reconciliation,
+                        source,
+                        args,
+                        SecretStr(api_key),
+                        options,
+                        reconciliation,
                     )
-                    return result.model_dump_json()
-
-            print(asyncio.run(run()))
+                )
+            )
         finally:
             engine.dispose()
     except (ImpactSyncError, ImpactReadError) as error:
@@ -114,6 +152,9 @@ def main(argv: list[str] | None = None) -> int:
     except SQLAlchemyError:
         print('{"status":"failed","code":"database_error"}', file=sys.stderr)
         return 1
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        print('{"status":"failed","code":"cancelled"}', file=sys.stderr)
+        return 130
     return 0
 
 
