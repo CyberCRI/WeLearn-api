@@ -90,6 +90,14 @@ class UserNotFoundError(WeLearnError):
     default_code = "USER_NOT_FOUND"
 
 
+class AccountNotLinkedError(WeLearnError):
+    """Raised when a verified account has no existing WeLearn user link."""
+
+    status_code = status.HTTP_404_NOT_FOUND
+    default_message = "The account is not linked to a WeLearn user"
+    default_code = "ACCOUNT_NOT_LINKED"
+
+
 class ThreadNotFoundError(WeLearnError):
     """
     Raised when a chat thread is not accessible to the caller. A thread owned

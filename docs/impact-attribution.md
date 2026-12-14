@@ -2,8 +2,8 @@
 
 This runbook covers model-call attribution (Step 1), the ingestion building
 blocks added in Step 2, including opt-in scheduling templates, and the public
-response contract added in Step 3, part 1. Scheduled jobs
-remain disabled/suspended by default; no live historical backfill, totals
+response contract and strict account resolution added in Step 3, parts 1 and 2.
+Scheduled jobs remain disabled/suspended by default; no live historical backfill, totals
 endpoint or frontend feature has been enabled by this implementation.
 It is not evidence that privacy approval, live verification or deployment
 has occurred.
@@ -651,6 +651,50 @@ freshness/partialness without PostgreSQL or LangSmith:
 
 ```bash
 poetry run pytest src/app/tests/environmental_impact/test_responses.py -q --no-cov
+```
+
+### Strict existing-account resolution (Step 3, part 2)
+
+The [account service](../src/app/user/services/account.py) adds
+`require_existing_account_user_id(request)` for the future totals endpoint.
+It always requires a Keycloak bearer token, even with
+`GUEST_RESTRICTIONS_ENABLED=false`. The older flag-dependent `require_account`
+dependency and existing routes retain their current behavior.
+
+The dependency reuses `verify_account_token`, including signature/issuer/expiry
+verification and the existing limited-access policy. Missing or malformed bearer
+credentials return `401 ACCOUNT_REQUIRED`; a token rejected by verification
+keeps the existing invalid-token `401`. Keycloak unavailability/configuration
+errors remain `503`, and expired limited access remains `403 ACCESS_EXPIRED`.
+Expired access is checked before any WeLearn identity lookup.
+
+After verification, it calls the existing SELECT-only
+`get_keycloak_user_and_session_sync(account.keycloak_id, None)` off the event
+loop. It returns the existing **WeLearn UUID**, not the Keycloak UUID. Cookies,
+session headers, query parameters and supplied user IDs never choose ownership.
+No guest fallback, user creation/linking, session renewal or login-event write
+occurs. A valid but unlinked or deleted account raises the bounded
+`404 ACCOUNT_NOT_LINKED` domain error, handled by the existing error handler,
+not zero usage or a `401` that would cause the client to log out.
+
+Database failures propagate to the existing sanitized database handlers:
+connection errors produce `503 DATABASE_UNAVAILABLE`, other DBAPI failures
+produce `500 DATABASE_ERROR`. They are not converted into an unknown account or
+an empty total, and database exception text is not sent to clients.
+
+Read-only refers to WeLearn identity resolution. The reused access policy may
+still initialize a limited account's end-date attribute in Keycloak on first
+login; this existing authorization behavior is unchanged.
+
+The [account tests](../src/app/tests/user/test_account.py) cover mandatory bearer
+authentication under either guest flag, verification/access failures, off-loop
+blocking calls, and database-error propagation. SQLite-backed tests exercise
+real account lookup against other-account/guest sessions and verify that
+unlinked accounts are not created or linked.
+No production endpoint or OpenAPI operation is added in this part.
+
+```bash
+poetry run pytest src/app/tests/user/test_account.py -q --no-cov
 ```
 
 ## Covered requests

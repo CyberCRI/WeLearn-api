@@ -6,14 +6,17 @@ A guest has only a session cookie; an account sends `Authorization: Bearer
 (bookmarks, bibliography export, syllabus download) answer 401 ACCOUNT_REQUIRED
 to a guest, so the API enforces what the client only hides. The flag is off by
 default: off, these routes behave as before (a cookie is enough).
+The strict require_existing_account_user_id dependency never uses this bypass.
 """
 
 from contextlib import contextmanager
 from typing import Any, Iterator
+from uuid import UUID
 
 from fastapi import HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from src.app.shared.domain.exceptions import AccountNotLinkedError
 from src.app.shared.domain.responses import ErrorResponse
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as logger_utils
@@ -25,6 +28,7 @@ from src.app.user.infra.keycloak import (
     decode_keycloak_token,
     extract_bearer_token,
 )
+from src.app.user.infra.queries import get_keycloak_user_and_session_sync
 from src.app.user.services.limited_access import check_limited_access
 
 logger = logger_utils(__name__)
@@ -139,3 +143,21 @@ async def require_account(request: Request) -> KeycloakUser | None:
     if account is None:
         raise account_required()
     return account
+
+
+async def require_existing_account_user_id(request: Request) -> UUID:
+    """Require a bearer account and read its existing WeLearn UUID.
+
+    Guest restrictions never bypass authentication. User/session lookup is
+    read-only; the existing limited-access policy still applies.
+    """
+    account = await verify_account_token(request)
+    if account is None:
+        raise account_required()
+
+    user_id, _ = await run_in_threadpool(
+        get_keycloak_user_and_session_sync, account.keycloak_id, None
+    )
+    if user_id is None:
+        raise AccountNotLinkedError()
+    return user_id
