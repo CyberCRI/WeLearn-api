@@ -42,7 +42,7 @@ beautifulsoup4 = "^4.14.3"
 json-repair = ">=0.55,<0.61"
 langchain-mistralai = "^1.1.2"
 langgraph = "^1.1.10"
-langsmith = "^0.10.11"
+langsmith = "^0.10.15"
 pandas = { version = "^3.0.3", markers = "python_version >= '3.11'" }
 baml-py = "^0.226.1"
 fastapi-mcp = "^0.4.0"
@@ -110,6 +110,7 @@ source_modules = [
     "src.app.data_collection.infra",
     "src.app.data_collection.services",
     "src.app.environmental_impact.domain",
+    "src.app.environmental_impact.infra",
     "src.app.environmental_impact.services",
     "src.app.metric.domain",
     "src.app.metric.infra",

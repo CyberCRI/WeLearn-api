@@ -1,9 +1,10 @@
 # Environmental-impact attribution: contract and rollout
 
-This runbook covers Step 1: identifying the user of each EcoLogits-tracked
-LangChain Mistral model call. It does not add aggregation, historical backfill,
-a totals endpoint or a frontend feature. It is not evidence that privacy approval,
-live verification or deployment has occurred.
+This runbook covers model-call attribution (Step 1) and the ingestion building
+blocks added in Step 2. There is no scheduled synchronization, automated
+historical backfill, aggregation, totals endpoint or frontend feature yet.
+It is not evidence that privacy approval, live verification or deployment
+has occurred.
 
 **Release gate:** the checked-in dev, staging and production Helm values already
 enable tracing. There is no attribution-only feature flag. Deploying this code
@@ -56,8 +57,8 @@ persist data, aggregate totals or schedule jobs.
 The caller supplies trusted `ImpactSource` configuration (project UUID,
 environment and tracking start) and an `ImpactRunInput` projection: `id`,
 `trace_id`, `project_id`, `run_type`, aware `start_time`/`end_time`, optional
-`error`, and `metadata`. The future reader must explicitly map the SDK's project
-and metadata fields to this projection; legacy full-run JSON stores metadata
+`error`, and `metadata`. The reader explicitly maps the SDK's project and
+metadata fields to this projection; legacy full-run JSON stores metadata
 under `extra.metadata`. Arbitrary extra input fields are ignored, never retained.
 
 Only completed `llm` runs from the configured project, starting on/after its
@@ -98,6 +99,89 @@ Run its fixture tests without external calls:
 
 ```bash
 poetry run pytest src/app/tests/environmental_impact/test_normalization.py -q --no-cov
+```
+
+### Scoped LangSmith reader (Step 2, part 3)
+
+The [reader](../src/app/environmental_impact/infra/langsmith_reader.py) exposes
+`LangSmithImpactReader.read_window(ImpactReadWindow)` as an async iterator of
+`ImpactRunInput`. It only reads traces; it does not persist records, advance a
+checkpoint, run at application startup or schedule itself.
+
+The caller must explicitly supply the approved `ImpactSource`, endpoint origin,
+read-only API key as `SecretStr`, optional workspace UUID and an aware,
+nonempty completion window `[completed_from, completed_before)`. Credentials
+and project names are not inferred from tracing settings. The endpoint must
+contain no credentials, path beyond `/`, query or fragment; it is canonicalized
+to an origin without a trailing slash. Redirects are refused.
+
+```python
+async with LangSmithImpactReader(
+    source=approved_source,
+    endpoint=approved_endpoint,
+    api_key=SecretStr(read_only_api_key),
+    workspace_id=approved_workspace_id,
+) as reader:
+    async for run in reader.read_window(window):
+        normalized = normalize_impact_run(run, source=approved_source)
+        # Persistence and checkpoint management belong to the next part.
+```
+
+Queries use the v2 `runs.query` API with a fixed project UUID and `run_type="LLM"`.
+Only `ID`, `PROJECT_ID`, `TRACE_ID`, `RUN_TYPE`, `START_TIME`, `END_TIME`, `STATUS`
+and `METADATA` are selected. Inputs, outputs, previews, raw errors, events,
+attachments, serialized model configuration and token usage are not requested.
+The response's `STATUS` becomes a safe `model_error` marker, never a downloaded
+provider exception. Metadata is projected to the attribution, operation,
+provider and EcoLogits keys used by normalization; it is transient input, not a
+payload to persist or log. The normalized record remains the persistence boundary.
+
+The query deliberately does **not** require attribution, EcoLogits metadata, a
+successful model call or a successful parent trace. Missing instrumentation
+must remain observable. Provider/operation eligibility is checked by normalization,
+not hidden in source filters. Returned project IDs and time bounds are checked
+again locally; malformed/out-of-scope responses raise, rather than disappear.
+
+Completion windows also need broad **start-time** bounds. Every read covers
+model starts from the approved tracking start through `completed_before`,
+partitioned into at most 400-day spans to stay below the API's 401-day limit.
+This includes long-running calls that began before the completion-window start.
+Half-open start filters prevent overlap at partition boundaries. Narrow
+incremental completion windows can therefore still require several start-range
+queries as tracking history grows.
+
+Pages contain at most 500 records, but there is no total-result or page cap.
+Cursors are followed explicitly, including after an empty intermediate page;
+the SDK's automatic iterator would stop on such a page. Repeated cursors raise
+`pagination_cycle`. Consuming only part of the iterator, or receiving an error
+after earlier pages, is **not** successful completion of the window. The future
+worker must leave its checkpoint unchanged in those cases and safely replay.
+
+Each request has a 30-second timeout and at most three attempts. Connection
+failures, timeouts, HTTP 408/409/429 and 5xx responses get exponential backoff
+with jitter. `Retry-After` seconds and HTTP dates are respected, and
+`x-should-retry: false` stops retries. If the requested wait exceeds 60 seconds,
+the read fails rather than retrying early; the future worker must reschedule.
+Authentication/permission/configuration errors, redirects and malformed
+responses fail immediately. A failed query never becomes an empty successful
+result. Exceptions/logs expose bounded `ImpactReadError.code` values, not
+response bodies, metadata, keys or cursors. Do not enable SDK HTTP debug logging
+in production: that separate logging layer can include response content.
+
+The adapter isolates LangSmith's **bundled v2 async client** inside `infra`.
+Unlike the high-level facade, it exposes strict response validation and retry
+controls and lets this reader own/close the actual async HTTP client. SDK
+automatic retries are disabled so retries cannot multiply. This is an internal
+SDK surface: the fixture tests exercise the real installed SDK through
+`httpx.MockTransport`, including cursor and response-format behavior.
+The manifest now requires `langsmith>=0.10.15,<0.11`; the locked/tested SDK remains
+`0.10.18`. Self-hosted LangSmith must be at least `0.16`; there is no fallback
+to deprecated `list_runs`.
+
+Run the reader and normalization fixtures without contacting LangSmith:
+
+```bash
+poetry run pytest src/app/tests/environmental_impact -q --no-cov
 ```
 
 ## Covered requests

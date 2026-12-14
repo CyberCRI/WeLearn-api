@@ -79,6 +79,21 @@ class ImpactRunInput(BaseModel):
     metadata: dict[str, object] = Field(default_factory=dict)
 
 
+class ImpactReadWindow(BaseModel):
+    """Half-open completion-time window, supplied explicitly by the importer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    completed_from: UTCDateTime
+    completed_before: UTCDateTime
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        if self.completed_before <= self.completed_from:
+            raise ValueError("Completion window must be nonempty and ordered")
+        return self
+
+
 class ImpactBounds(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
