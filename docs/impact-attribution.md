@@ -3,7 +3,7 @@
 This runbook covers model-call attribution (Step 1), the ingestion building
 blocks added in Step 2, including opt-in scheduling templates, and the public
 response contract, strict account resolution, application adapter and
-authenticated endpoint added in Step 3, parts 1 through 4.
+authenticated endpoint and isolation tests added in Step 3, parts 1 through 5.
 Scheduled jobs remain disabled/suspended and account-impact reporting remains
 disabled by default; no live historical backfill or frontend feature has been
 enabled by this implementation.
@@ -822,6 +822,48 @@ Reporting remains disabled in all checked-in environments. Enable only after
 the approved source, migration, API read permissions and ingestion pilot are
 verified; adding this route neither activates ingestion nor exposes a frontend
 feature.
+
+### Account isolation and response semantics (Step 3, part 5)
+
+The [route tests](../src/app/tests/environmental_impact/test_impact_api.py) also
+exercise the endpoint with signed synthetic RSA JWTs, the real existing-account
+lookup and a disposable PostgreSQL ledger populated through the synchronizer.
+JWT signature, issuer, expiry and client checks remain active; only offline JWKS
+retrieval and the application API-key database check are stubbed. Web reads use
+the production `psycopg2` driver. No live Keycloak or LangSmith request is made.
+
+These integration cases verify:
+
+- Two accounts remain isolated despite spoofed user/source parameters and
+  account/guest session identifiers; prior guest calls and other sources are
+  excluded.
+- Missing/expired/incorrectly signed credentials and unlinked accounts cannot
+  create users or attach guest history, with guest restrictions on or off.
+- Uninitialized/never-successful coverage, no recorded usage, missing estimates
+  and genuine zero estimates remain distinct; decimal ranges survive exact
+  aggregation and JSON serialization.
+- Exactly 15 minutes of checkpoint lag is fresh, greater or negative lag is
+  stale, and recent reconciliation cannot conceal an old checkpoint. Failed
+  windows retain known totals without including pending checkpoint-boundary runs.
+- Repeated GETs issue only read statements, run aggregation in a PostgreSQL
+  read-only transaction and leave identity, sessions, ledger and progress intact.
+  Public fields exclude identifiers/internal diagnostics, responses prohibit
+  caching, and missing schema produces a bounded `503`, not `200 unavailable`.
+
+Run against an explicitly disposable PostgreSQL server, never an application
+database. The existing fixture creates and drops a uniquely named test database
+per case; the supplied role needs database-creation permissions. Without this
+variable, PostgreSQL cases skip. CI already supplies a PostgreSQL 16 service.
+
+```bash
+PYTHON_DOTENV_DISABLED=1 \
+WELEARN_TEST_POSTGRES_URL='postgresql+psycopg://user:password@127.0.0.1:port/postgres' \
+poetry run pytest src/app/tests/environmental_impact/test_impact_api.py -q --no-cov
+```
+
+These checks do not certify deployed read-role privileges, production query
+performance or live ingestion. Reporting and scheduling remain disabled pending
+the existing rollout gates.
 
 ## Covered requests
 
