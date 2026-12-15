@@ -19,6 +19,7 @@ from langchain_core.messages import (  # type: ignore
     AIMessage,
     BaseMessage,
     RemoveMessage,
+    SystemMessage,
 )
 from langchain_core.messages.utils import count_tokens_approximately  # type: ignore
 from langchain_core.runnables import RunnableConfig  # type: ignore
@@ -73,6 +74,11 @@ class _ReinforceHardConstraints(AgentMiddleware):
     """Re-states the full system prompt (condensed) on the latest turn, every
     model call — long conversations dilute the system prompt's influence;
     recency counters that by keeping the rules close to generation time.
+
+    The reminder goes in its own system message just before the latest user
+    message rather than at the end of the user's text: appended to the user's
+    words, some models take it as the question and answer the reminder itself.
+    It only changes the request sent to the model, never the checkpoint.
     """
 
     def wrap_model_call(self, request, handler):  # noqa: ANN001
@@ -87,12 +93,8 @@ class _ReinforceHardConstraints(AgentMiddleware):
     def _with_reminder(messages):  # noqa: ANN001
         messages = list(messages)
         if messages and isinstance(messages[-1], HumanMessage):
-            messages[-1] = messages[-1].model_copy(
-                update={
-                    "content": messages[-1].content
-                    + "\n\n"
-                    + prompts.AGENT_REMINDER_PROMPT
-                }
+            messages.insert(
+                len(messages) - 1, SystemMessage(content=prompts.AGENT_REMINDER_PROMPT)
             )
         return messages
 

@@ -12,6 +12,9 @@ config:
     LANGSMITH_PROJECT: WeLearn_Dev
     LANGSMITH_ENDPOINT: https://eu.api.smith.langchain.com
     ENV: development
+    # DeepSeek V4.1 Flash, served by Mistral's API (chat and tutor). Staging and prod
+    # stay on mistral-small-latest until the privacy, hosting and licence review.
+    MISTRAL_LLM_MODEL_NAME: deepseek-v4-1-flash-1017
 allowedHostsRegexes:
   # The client's `yarn dev` (Vite, port 5173) calls the dev API by default.
   localhost: |-
