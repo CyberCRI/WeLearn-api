@@ -1,3 +1,4 @@
+import json
 from typing import Annotated
 
 from fastapi import (
@@ -400,7 +401,15 @@ async def create_syllabus(
 
     message_id = await data_collection.register_syllabus_data(
         session_id=session_id,
-        input_data=body,
+        user_data=json.dumps(
+            {
+                "course_title": body.course_title,
+                "level": body.level,
+                "duration": body.duration,
+                "description": body.description,
+            }
+        ),
+        documents=body.documents,
         agent_answer=final_syllabus.content,
         feature="syllabus_creation",
     )
@@ -446,7 +455,8 @@ async def handle_syllabus_feedback(
 
         await data_collection.register_syllabus_data(
             session_id=session_id,
-            input_data=body,
+            user_data=body.feedback,
+            documents=body.documents,
             agent_answer=syllabus,
             feature="syllabus_feedback",
         )

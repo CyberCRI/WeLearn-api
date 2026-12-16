@@ -1,5 +1,6 @@
 # src/app/data_collection/infra/queries.py
 import uuid
+from enum import Enum
 from uuid import UUID
 
 from qdrant_client.http.models import ScoredPoint
@@ -14,12 +15,19 @@ from welearn_database.data.models import (
     ReturnedDocument,
 )
 
-from src.app.chat.domain.models import Role
 from src.app.shared.domain.documents import (
     EnhancedDocumentSlice,
     EnhancedDocumentSlicePayloadModel,
 )
 from src.app.shared.infra.db import session_maker
+
+
+class Role(Enum):
+    """The role column of the chat_message rows written here."""
+
+    USER = "user"
+    SYSTEM = "system"
+    ASSISTANT = "assistant"
 
 
 def register_form_answers_sync(

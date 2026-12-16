@@ -1,4 +1,4 @@
-# src/app/user/infra/consents.py
+# src/app/shared/infra/consents.py
 """
 The user's privacy choices in user_related.consent. Rows are only added: a new
 choice is a new row, and the latest row of a purpose is the choice in force.

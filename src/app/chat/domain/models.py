@@ -1,18 +1,11 @@
 import uuid
 from datetime import datetime
-from enum import Enum
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.app.search.domain.models import MAX_USER_QUERY_CHARS, SDGFilter
 from src.app.shared.domain.documents import EnhancedDocumentSlice
-
-
-class Role(Enum):
-    USER = "user"
-    SYSTEM = "system"
-    ASSISTANT = "assistant"
 
 
 class AgentContext(SDGFilter):

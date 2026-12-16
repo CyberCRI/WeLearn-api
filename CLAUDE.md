@@ -59,11 +59,12 @@ The features are `search`, `chat`, `tutor`, `user`, `metric`, `bibliography` and
 
 `data_collection` has no router; other features call it to record analytics.
 
-import-linter enforces three rules:
+import-linter enforces four rules:
 
-- `src.app.shared` and `src.app.core` must **not** import any feature.
+- `src.app.shared` must **not** import any feature.
 - Only `src/app/router.py` may import a feature's `api` package.
 - Feature routers are independent of each other.
+- A feature imports only the features below it: `chat`, `tutor`, `metric`, `bibliography` (independent of each other) → `search` → `user` → `data_collection` → `shared`. It's the same order as in WeLearn-client. When a lower feature needs something from a higher one, the caller passes it in (e.g. the tutor router builds the text `register_syllabus_data` stores), or the code moves down to `shared/` (e.g. `shared/infra/sessions.py`, `shared/infra/consents.py`).
 
 Code that several features need goes in `shared/`. That includes domain exceptions, `documents.py` models, `infra/db.py` (`session_maker`), and logger/decorator utils.
 

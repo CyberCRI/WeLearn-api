@@ -30,10 +30,10 @@ from src.app.chat.infra.queries import (
     touch_chat_thread_sync,
 )
 from src.app.shared.domain.exceptions import SessionNotFoundError, ThreadNotFoundError
+from src.app.shared.infra.sessions import get_user_from_session_id
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.logger import logger as utils_logger
 from src.app.shared.utils.requests import extract_session_cookie
-from src.app.user.infra.queries import get_user_from_session_id
 
 logger = utils_logger(__name__)
 

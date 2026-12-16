@@ -1,4 +1,3 @@
-import json
 import unittest
 import uuid
 from unittest.mock import MagicMock, call, patch
@@ -11,12 +10,6 @@ from src.app.data_collection.services.data_collection import DataCollection, _ca
 from src.app.shared.domain.documents import (
     EnhancedDocumentSlice,
     EnhancedDocumentSlicePayloadModel,
-)
-from src.app.tutor.domain.models import (
-    ExtractorOutput,
-    SyllabusFeedback,
-    SyllabusResponseAgent,
-    TutorSyllabusRequest,
 )
 
 MODULE = "src.app.data_collection.services.data_collection"
@@ -41,18 +34,6 @@ def _doc() -> EnhancedDocumentSlice:
             slice_content="content",
             slice_sdg=1,
         ),
-    )
-
-
-def _syllabus_request(documents=None) -> TutorSyllabusRequest:
-    return TutorSyllabusRequest(
-        course_title="course",
-        level="beginner",
-        duration="10h",
-        description="a course",
-        documents=documents or [],
-        extracts=[ExtractorOutput(summary="summary", themes=[])],
-        nb_results=1,
     )
 
 
@@ -197,7 +178,7 @@ class TestDisabledCollection(_ServiceTestBase):
 
     async def test_register_syllabus_data_disabled(self):
         result = await self.dc.register_syllabus_data(
-            uuid.uuid4(), _syllabus_request(), "answer", "syllabus_creation"
+            uuid.uuid4(), "course", [], "answer", "syllabus_creation"
         )
         self.assertIsNone(result)
         self.assert_nothing_written()
@@ -228,7 +209,7 @@ class TestMissingSessionOrUser(_ServiceTestBase):
         return {
             "search": lambda: self.dc.register_search_data(session_id, "q", []),
             "syllabus_data": lambda: self.dc.register_syllabus_data(
-                session_id, _syllabus_request(), "answer", "syllabus_creation"
+                session_id, "course", [], "answer", "syllabus_creation"
             ),
             "syllabus_update": lambda: self.dc.register_syllabus_update(
                 session_id, "content"
@@ -295,7 +276,7 @@ class TestRegisterSearchData(_ServiceTestBase):
 
 
 class TestRegisterSyllabusData(_ServiceTestBase):
-    async def test_creation_serialises_request_and_writes_docs(self):
+    async def test_creation_writes_query_answer_and_docs(self):
         conversation_id = uuid.uuid4()
         answer_id = uuid.uuid4()
         self.write_user_query.return_value = (conversation_id, uuid.uuid4())
@@ -303,23 +284,17 @@ class TestRegisterSyllabusData(_ServiceTestBase):
         docs = [_doc(), _doc()]
 
         result = await self.dc.register_syllabus_data(
-            uuid.uuid4(), _syllabus_request(docs), "answer", "syllabus_creation"
+            uuid.uuid4(),
+            '{"course_title": "course"}',
+            docs,
+            "answer",
+            "syllabus_creation",
         )
 
         self.assertEqual(result, answer_id)
         self.get_last_conv.assert_not_called()
-        user_id, user_data, conv, feature = self.write_user_query.call_args.args
-        self.assertEqual(
-            (user_id, conv, feature), (self.user_id, None, "syllabus_creation")
-        )
-        self.assertEqual(
-            json.loads(user_data),
-            {
-                "course_title": "course",
-                "level": "beginner",
-                "duration": "10h",
-                "description": "a course",
-            },
+        self.write_user_query.assert_called_once_with(
+            self.user_id, '{"course_title": "course"}', None, "syllabus_creation"
         )
         self.write_chat_answer.assert_called_once_with(
             self.user_id, "answer", None, conversation_id, "syllabus_creation"
@@ -332,15 +307,8 @@ class TestRegisterSyllabusData(_ServiceTestBase):
         self.get_last_conv.return_value = last_conv
         self.write_user_query.return_value = (last_conv, uuid.uuid4())
         self.write_chat_answer.return_value = answer_id
-        feedback = SyllabusFeedback(
-            syllabus=[SyllabusResponseAgent(content="syllabus")],
-            documents=[],
-            extracts=[],
-            feedback="make it shorter",
-        )
-
         result = await self.dc.register_syllabus_data(
-            uuid.uuid4(), feedback, "new answer", "syllabus_feedback"
+            uuid.uuid4(), "make it shorter", [], "new answer", "syllabus_feedback"
         )
 
         self.assertEqual(result, answer_id)
@@ -406,7 +374,7 @@ class TestResearchConsent(_ServiceTestBase):
         self.get_last_syllabus_id.return_value = uuid.uuid4()
         await self.dc.register_search_data(session_id, "query", [_doc()])
         await self.dc.register_syllabus_data(
-            session_id, _syllabus_request(), "answer", "syllabus_creation"
+            session_id, "course", [], "answer", "syllabus_creation"
         )
         await self.dc.register_syllabus_update(session_id, "content")
         await self.dc.register_chat_data(session_id, "q", None, "a", [])

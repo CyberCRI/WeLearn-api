@@ -205,26 +205,6 @@ def end_session_sync(session_id: uuid.UUID) -> None:
         logger.info("Session ended. session_id=%s", session_id)
 
 
-def get_user_from_session_id(session_id: uuid.UUID | None) -> uuid.UUID | None:
-    """
-    The user of a session that is still valid. An unknown or expired session
-    raises SessionNotFoundError: an old cookie must not act as a credential.
-    """
-    if not session_id:
-        return None
-
-    with session_maker() as s:
-        user_id = s.execute(
-            select(Session.inferred_user_id).where(
-                (Session.id == session_id) & (Session.end_at > datetime.now())
-            )
-        ).scalar_one_or_none()
-    if user_id is None:
-        raise SessionNotFoundError(f"Session with id {session_id} not found")
-    logger.info("Valid session. user_id=%s session_id=%s", user_id, session_id)
-    return user_id
-
-
 def get_user_for_session_renewal(session_id: uuid.UUID | None) -> uuid.UUID | None:
     """
     Like get_user_from_session_id, but an expired session of an anonymous user

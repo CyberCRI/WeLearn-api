@@ -138,3 +138,14 @@ modules = [
     "src.app.tutor.api",
     "src.app.user.api",
 ]
+
+# same order as the client: a feature imports only the features below it
+[[tool.importlinter.contracts]]
+name = "features import only the features below them"
+type = "layers"
+layers = [
+    "src.app.chat | src.app.tutor | src.app.metric | src.app.bibliography",
+    "src.app.search",
+    "src.app.user",
+    "src.app.data_collection",
+]

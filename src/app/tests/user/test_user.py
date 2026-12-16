@@ -219,10 +219,13 @@ class UserApiTests(unittest.IsolatedAsyncioTestCase):
         cookie_client = TestClient(
             app, cookies={"x-session-id": "bdb62bb2-1fe5-4d14-92fd-60a041355aea"}
         )
-        response = cookie_client.get(
-            f"{settings.API_V1_STR}/user/bookmarks",
-            headers={"X-API-Key": "test"},
-        )
+        with mock.patch(
+            "src.app.shared.infra.sessions.session_maker", session_maker_mock
+        ):
+            response = cookie_client.get(
+                f"{settings.API_V1_STR}/user/bookmarks",
+                headers={"X-API-Key": "test"},
+            )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"bookmarks": []})
 

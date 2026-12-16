@@ -8,17 +8,17 @@ from welearn_database.data.enumeration import ConsentPurpose
 
 from src.app.data_collection.services.data_collection import get_data_collection_service
 from src.app.shared.domain.exceptions import ConsentRequiredError
+from src.app.shared.infra.consents import (
+    add_consents_sync,
+    get_latest_consents_sync,
+    has_granted_consent_sync,
+)
 from src.app.shared.utils.dependencies import get_settings
 from src.app.user.domain.models import (
     ConsentPurposes,
     ConsentsRequest,
     ConsentsResponse,
     ConsentState,
-)
-from src.app.user.infra.consents import (
-    add_consents_sync,
-    get_latest_consents_sync,
-    has_granted_consent_sync,
 )
 
 settings = get_settings()
