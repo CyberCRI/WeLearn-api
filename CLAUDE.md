@@ -25,6 +25,7 @@ make docs-settings                 # regenerate docs/settings.md (flags and limi
 - **Test env vars:** `pytest.ini` injects every required env var through `pytest-env`, so no `.env` is needed to run tests.
 - **Lint fixes files:** `make lint` runs `isort src` and `black src` without `--check`, so it **rewrites files**. Run it before committing, then review the diff.
 - **Dependency contracts:** `lint-imports` enforces the import rules in `pyproject.toml` (`[tool.importlinter]`) and fails the build on a violation.
+- **CI and releases:** `.github/workflows/ci.yml` runs lint and tests on every push and builds the image, but only pushes it and creates the `<ref>_deploy` tag for `main`, manual runs and branches whose open PR has the `preview` label. Tags start no CI run. Releases come from release-please (`.github/workflows/release-please.yml`): merging its release PR tags `vX.Y.Z`, the `main` build of that commit reads the version from `.release-please-manifest.json` (reported on `GET /`) and moves the `staging_deploy` tag (followed by staging) onto it, and `.github/workflows/deploy-prod.yml` (run by hand) sends that same image to prod by creating `vX.Y.Z_deploy`. Never edit the manifest or `CHANGELOG.md` by hand, and never bump `appVersion` in `k8s/welearn-api/Chart.yaml` (it is in the Deployment selector, so the Argo CD sync fails). `.github/workflows/pr-title.yml` fails a PR whose title is not a Conventional Commit: PRs are squash-merged, and the titles become the changelog. See "Releasing" in the README.
 
 ## Architecture
 
@@ -97,7 +98,7 @@ Code that several features need goes in `shared/`. That includes domain exceptio
 - **Settings:**
   - Values come from `src/app/core/config.py::Settings` (pydantic-settings, reads `.env`).
   - Use `get_settings()` from `shared/utils/dependencies.py` rather than instantiating `Settings`.
-  - `docs/settings.md` lists every `bool`, `int` and `float` setting with a default, as each environment gets it: `k8s/welearn-api/values.<env>.yaml`, else `values.yaml`, else the default. The comment above a field in `config.py` is its description; its first sentence goes in the table. After changing a setting, its default or a Helm value, run `make docs-settings` and commit the page: `src/app/tests/core/test_settings_doc.py` fails while it is out of date. On a version tag, `.github/workflows/release.yml` adds the same tables to the GitHub release notes (a draft release when there is none).
+  - `docs/settings.md` lists every `bool`, `int` and `float` setting with a default, as each environment gets it: `k8s/welearn-api/values.<env>.yaml`, else `values.yaml`, else the default. The comment above a field in `config.py` is its description; its first sentence goes in the table. After changing a setting, its default or a Helm value, run `make docs-settings` and commit the page: `src/app/tests/core/test_settings_doc.py` fails while it is out of date. When a release is published, `.github/workflows/release.yml` adds the same tables to its GitHub release notes.
 
 ### Gotchas
 

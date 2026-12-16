@@ -211,6 +211,37 @@ make install-hooks   # points git at .githooks/
 
 Skip a hook once with `--no-verify`.
 
+### Pull requests
+
+PRs are squash-merged, so the PR title becomes the commit on `main`, and the changelog line. It must be a [Conventional Commit](https://www.conventionalcommits.org): `<type>(<scope>): <summary>`, with type `feat`, `fix`, `perf`, `docs`, `test`, `refactor`, `chore`, `build`, `ci` or `revert` (scope optional). `.github/workflows/pr-title.yml` fails a PR whose title doesn't match.
+
+### Releasing
+
+Releases are made with [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release-please.yml`, config in `release-please-config.json`). Each image is built once, on `main`, and the image tested on staging is the one that goes to prod.
+
+1. **Release PR.** After each merge to `main`, release-please updates one open PR, `chore(main): release X.Y.Z`. It holds the next version and its `CHANGELOG.md` entry, both worked out from the commit types since the last release: `fix` gives a patch version, `feat` a minor one, and a breaking change (`feat!:`) a minor one too while the version is below 1.0. The PR titles become the changelog, so write them for a reader.
+2. **Release.** Merging that PR is the release. release-please tags the merge commit `vX.Y.Z` and publishes the GitHub release, then `release.yml` adds the "Settings by environment" section. The merge commit's `main` build reports `vX.Y.Z` on `GET /`. Once its image is pushed, CI moves the `staging_deploy` tag onto it, and Argo CD deploys it to staging. Dev keeps following `main`. Staging only moves on a release, so merges to `main` during QA don't change it.
+3. **QA on staging,** on that build. If something has to be fixed, merge the fix: the release PR then offers the next patch version, and merging it moves staging to that one. Release tags never move.
+4. **Prod.** Run **Actions > Deploy to prod > Run workflow** with the tag (`v0.11.0`). `.github/workflows/deploy-prod.yml` checks that the tag's commit is on `main` and that its `main` CI passed (and warns when it isn't the release on staging), adds the `vX.Y.Z_deploy` and `vX.Y.Z` tags to that commit's image without building it again, then creates the `vX.Y.Z_deploy` git tag. Argo CD deploys it. Running it with an older tag rolls prod back to that release.
+
+The API goes before the client: release and deploy the API, then the client. DB migrations are not part of an API release: a release that needs a newer schema says so, and the DB is migrated before it goes to prod.
+
+`pyproject.toml` keeps version `0.1.0`: the version lives in `.release-please-manifest.json`, which only release-please changes. Also leave `appVersion` in `k8s/welearn-api/Chart.yaml` alone: it ends up in the Deployment's selector, which Kubernetes refuses to change, so a bump breaks the Argo CD sync.
+
+### Which version is deployed
+
+`GET /` on each environment returns the running version:
+
+```bash
+curl https://api.welearn.k8s.lp-i.dev/ # dev
+curl https://api.welearn.k8s.lp-i.xyz/ # staging
+curl https://api.welearn.k8s.lp-i.org/ # prod
+```
+
+- `semver`: the release (`v0.11.0`) for the image of the commit that merged a release PR; otherwise the commit SHA. The OpenAPI `info.version` is the same value.
+- `db_version` and `db_version_expected`: the DB's Alembic revision and the one this API was built against. A difference is only reported, it doesn't block.
+- A local `docker build` without build-args, or `make run-poetry`, gives `dev`.
+
 For more details on available tasks, check the Makefile or run make to see the list of available commands.
 
 ### API Dependency

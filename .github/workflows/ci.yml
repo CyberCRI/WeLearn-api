@@ -4,17 +4,16 @@ name: CI
 # up in the PR, not after the merge. The image is pushed and deployed (<ref>_deploy tag)
 # only for the refs below; on any other ref the build job reads "Build image only (no push)",
 # the tag job is skipped and the run summary says why:
-#   - main and tags (releases);
+#   - main;
 #   - a branch whose open PR carries the `preview` label. Adding the label triggers this
 #     workflow through workflow_dispatch (see preview.yml), and later pushes redeploy;
 #   - a manual run (workflow_dispatch) on any branch.
+# Tags start no run: a release (release-please.yml) is the main build of the commit that merges
+# the release PR, and deploy-prod.yml sends that same image to prod, without building it again.
 on:
   push:
     branches:
       - "**"
-    tags:
-      - "**"
-      - "!**_deploy"
   workflow_dispatch:
 
 # a new push cancels the run of the previous push. the run started by the `preview` label
@@ -24,32 +23,37 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
+env:
+  # the tag staging's Argo CD app follows: moved onto each release commit (tag-staging below)
+  STAGING_TAG: staging_deploy
+
 jobs:
   # runs on the source, without registry credentials: Dependabot PRs get test results too
   lint-and-test:
     uses: ./.github/workflows/lint-and-test.yml
 
-  # decides whether this ref pushes its image and gets a deploy tag
+  # decides whether this ref pushes its image and gets a deploy tag, and which version the
+  # image reports
   deploy-target:
     name: Decide push and deploy
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
+      app-version: ${{ steps.version.outputs.app-version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           deploy=true
           if [ "$EVENT" = "workflow_dispatch" ]; then
             reason="manual run"
-          elif [ "$REF_TYPE" = "tag" ]; then
-            reason="release tag"
           elif [ "$REF_NAME" = "main" ]; then
             reason="main branch"
           else
@@ -69,6 +73,31 @@ jobs:
             echo "Image built only, not pushed, no deploy tag: $reason" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # the version the API reports (GET / and the OpenAPI info). the commit that merges a
+      # release PR changes .release-please-manifest.json: its main build reports that version
+      # (v0.11.0), and that image is the one deploy-prod.yml sends to prod. any other build
+      # reports the commit SHA. HEAD~1 must already have the manifest, so the commit that adds
+      # it doesn't count
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          manifest=.release-please-manifest.json
+          version="$SHA"
+          release=false
+          if [ "$REF_NAME" = "main" ] && git cat-file -e "HEAD~1:$manifest" 2>/dev/null \
+            && ! git diff --quiet HEAD~1 HEAD -- "$manifest"; then
+            version="v$(jq -r '."."' "$manifest")"
+            release=true
+            echo "Release commit: the image reports $version and goes to staging ($STAGING_TAG)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "app-version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "release=$release" | tee -a "$GITHUB_OUTPUT"
+
   # every push builds the image once the checks passed; only deploy targets push it.
   # the name says which: the inner job of the shared workflow is always called build-push
   build-docker:
@@ -83,9 +112,8 @@ jobs:
       registry-name: ${{ vars.DOCKER_PROD_REGISTRY }}
       image-name: welearn-api
       image-tag: ${{ github.sha }}
-      # the version the API reports (GET / and the OpenAPI info): the release tag for a
-      # tag build, the commit sha otherwise
-      build-args: APP_VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+      # the release (v0.11.0) for a release commit, the commit sha otherwise (see deploy-target)
+      build-args: APP_VERSION=${{ needs.deploy-target.outputs.app-version }}
       recursive-submodule-checkout: true
       push: ${{ needs.deploy-target.outputs.deploy == 'true' }}
     secrets:
@@ -104,3 +132,30 @@ jobs:
     # build-docker now runs on every push: only deploy targets get a deploy tag
     if: needs.deploy-target.outputs.deploy == 'true'
     uses: CyberCRI/github-workflows/.github/workflows/tag-deploy.yaml@main
+
+  # a release commit moves the staging tag onto itself, and Argo CD deploys it to staging for
+  # QA. it waits for the image push, so staging never starts on an image that isn't there yet.
+  # deploy-prod.yml then sends that same image to prod
+  tag-staging:
+    name: Move the staging tag
+    needs:
+      - build-docker
+      - deploy-target
+    if: needs.deploy-target.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # a lightweight tag, like the <ref>_deploy tags, created the first time and moved after
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.deploy-target.outputs.app-version }}
+        run: |
+          ref="tags/$STAGING_TAG"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --silent 2> /dev/null; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$ref" -f sha="$SHA" -F force=true --silent
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$ref" -f sha="$SHA" --silent
+          fi
+          echo "$STAGING_TAG moved to \`$SHA\` ($VERSION): staging runs it once Argo CD syncs" >> "$GITHUB_STEP_SUMMARY"
