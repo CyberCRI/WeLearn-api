@@ -24,8 +24,9 @@ class Settings(BaseSettings):
     DATA_COLLECTION_ORIGIN_PREFIX: str
     SESSION_COOKIE_DOMAIN: str
 
-    # the version of the running code, set by CI when it builds the image: the release tag
-    # (v0.8.0) for a tag build, the commit sha otherwise. "dev" when run from the source
+    # the version of the running code, set by CI when it builds the image: the release
+    # (v0.11.0) for the commit that merged a release PR, the commit sha otherwise. "dev" when
+    # run from the source
     APP_VERSION: str = "dev"
 
     def get_api_version(self) -> dict:

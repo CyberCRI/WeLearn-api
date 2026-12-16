@@ -1,4 +1,7 @@
 apiVersion: v2
+# don't bump: values.yaml puts appVersion in commonLabels, which is also the Deployment's
+# selector. Kubernetes refuses a selector change, so the Argo CD sync fails. the release
+# version lives in .release-please-manifest.json
 appVersion: 0.1.0
 description: A Helm chart for Kubernetes
 name: welearn-api

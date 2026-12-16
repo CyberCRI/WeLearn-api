@@ -1,0 +1,130 @@
+name: Deploy to prod
+run-name: Deploy ${{ inputs.tag }} to prod
+
+# Sends a release to prod, by hand, once it passed QA on staging: Actions > Deploy to prod >
+# Run workflow, with the release tag (v0.11.0). Nothing is built: the image is the one the main
+# build made for the tag's commit, the same one dev and staging ran (release-please.yml, ci.yml).
+#   1. check: the tag exists, its commit is on main, and a main CI run of that commit passed.
+#      a warning (not a failure) says when staging_deploy is elsewhere: that release skipped QA
+#      on staging, unless this is a rollback;
+#   2. image: that image exists in the registry, and gets the vX_deploy and vX tags;
+#   3. deploy tag: the vX_deploy git tag goes on the commit, and Argo CD deploys it to prod.
+# Running it again with an older tag deploys that older release (a rollback).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy (v0.11.0)
+        required: true
+        type: string
+
+# one deploy at a time, and a second one waits instead of cancelling the first
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # the tag staging's Argo CD app follows (ci.yml moves it onto each release commit)
+  STAGING_TAG: staging_deploy
+
+jobs:
+  check:
+    name: Check the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$TAG' is not a release tag (expected vX.Y.Z, e.g. v0.11.0)"
+            exit 1
+          fi
+          if ! sha=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+            echo "::error::no tag $TAG in this repository"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$TAG ($sha) is not on main: only main builds are pushed and tested on staging"
+            exit 1
+          fi
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --commit "$sha" --status success --json databaseId --jq 'length')
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::no successful main CI run for $TAG ($sha): its image was not pushed, or its checks failed"
+            exit 1
+          fi
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+          echo "$TAG is commit \`$sha\`, on main, with a passing main CI run" >> "$GITHUB_STEP_SUMMARY"
+          staging=$(git rev-parse -q --verify "refs/tags/$STAGING_TAG^{commit}" || true)
+          if [ "$staging" != "$sha" ]; then
+            msg="$TAG is not what staging runs ($STAGING_TAG is on ${staging:-no commit}): it was not tested there, unless this is a rollback"
+            echo "::warning::$msg"
+            echo "**Warning:** $msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # same runner and login as the image build (build-push.yaml in CyberCRI/github-workflows)
+  image:
+    name: Tag the image
+    needs: check
+    runs-on: global-build-docker-runner
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.DOCKER_PROD_REGISTRY }}
+          username: ${{ secrets.DOCKER_PROD_USERNAME }}
+          password: ${{ secrets.DOCKER_PROD_PASSWORD }}
+
+      # imagetools adds tags in the registry without pulling or rebuilding: the vX_deploy tag
+      # matches what ci.yml gives every deployed ref, vX names the release
+      - env:
+          REGISTRY: ${{ vars.DOCKER_PROD_REGISTRY }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          image="$REGISTRY/welearn-api"
+          if ! docker buildx imagetools inspect "$image:$SHA" > /dev/null; then
+            echo "::error::no image $image:$SHA in the registry"
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$image:${TAG}_deploy" --tag "$image:$TAG" "$image:$SHA"
+          echo "Image \`$image:$SHA\` tagged \`${TAG}_deploy\` and \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-tag:
+    name: Create the deploy tag
+    needs:
+      - check
+      - image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # a lightweight tag, like the <ref>_deploy tags of ci.yml. it is moved if it already
+      # exists (a release deployed again)
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          ref="tags/${TAG}_deploy"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --silent 2> /dev/null; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$ref" -f sha="$SHA" -F force=true --silent
+            echo "Moved ${TAG}_deploy to \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$ref" -f sha="$SHA" --silent
+            echo "Created ${TAG}_deploy on \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Argo CD now deploys it to prod: check that GET / shows semver $TAG" >> "$GITHUB_STEP_SUMMARY"

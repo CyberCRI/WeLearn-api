@@ -1,16 +1,19 @@
 name: Release notes
-run-name: Release notes for ${{ inputs.tag || github.ref_name }}
+run-name: Release notes for ${{ inputs.tag }}
 
-# On a version tag (v0.8.0, not the <ref>_deploy tags), the GitHub release of that tag gets a
-# "Settings by environment" section, built at that tag from src/app/core/config.py and the
-# Helm values: the API's flags and limits in dev, staging and prod.
-# A missing release is created as a draft, to be written and published by hand; an existing one
-# keeps its notes, and the section is replaced, never added twice. Run it by hand to redo a tag.
+# The GitHub release of a version tag (v0.8.0) gets a "Settings by environment" section, built
+# at that tag from src/app/core/config.py and the Helm values: the API's flags and limits in dev,
+# staging and prod. release-please.yml calls it once it has published the release (its tag, made
+# with GITHUB_TOKEN, starts no workflow by itself).
+# An existing release keeps its notes, and the section is replaced, never added twice; a missing
+# one is created as a draft. Run it by hand to redo a tag.
 on:
-  push:
-    tags:
-      - "v*"
-      - "!**_deploy"
+  workflow_call:
+    inputs:
+      tag:
+        description: Version tag whose release gets the section (v0.8.0)
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -24,7 +27,7 @@ jobs:
   settings-section:
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

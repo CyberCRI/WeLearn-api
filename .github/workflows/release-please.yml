@@ -1,0 +1,49 @@
+name: Release PR
+
+# release-please keeps one "chore(main): release X.Y.Z" PR open and updates it on every push
+# to main: the next version (from the conventional commit types since the last release: fix ->
+# patch, feat -> minor) and its CHANGELOG.md entry. Merging that PR is the release: release-please
+# tags the merge commit vX.Y.Z and publishes its GitHub release, then release.yml adds the
+# "Settings by environment" section.
+# The merge commit also changes .release-please-manifest.json, so its main build (ci.yml) reports
+# vX.Y.Z on GET / and moves the staging_deploy tag onto it: that image goes to staging for
+# QA, and deploy-prod.yml sends the same image to prod. Config: release-please-config.json.
+#
+# Tags and PRs made with the default GITHUB_TOKEN start no other workflow: release.yml is called
+# from here, and the release PR gets no CI run (its only changes are CHANGELOG.md and the manifest).
+on:
+  push:
+    branches:
+      - main
+
+# two quick merges must not open or update the release PR at the same time
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Update the release PR, or release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release-created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  release-notes:
+    name: Add the settings section to the release
+    needs: release-please
+    if: needs.release-please.outputs.release-created == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}
