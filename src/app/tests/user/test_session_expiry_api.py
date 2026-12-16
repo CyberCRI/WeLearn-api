@@ -30,9 +30,10 @@ HEADERS = {"X-API-Key": "test"}
 class SessionExpiryApiTests(unittest.TestCase):
     def setUp(self):
         self.engine, self.s_maker = make_sqlite_session_maker()
-        patcher = mock.patch("src.app.user.infra.queries.session_maker", self.s_maker)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in ("src.app.user.infra.queries", "src.app.shared.infra.sessions"):
+            patcher = mock.patch(f"{module}.session_maker", self.s_maker)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(self.engine.dispose)
         self.client = TestClient(app)
 

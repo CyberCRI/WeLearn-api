@@ -10,7 +10,6 @@ from src.app.data_collection.services.data_collection import (
     _cache,
     get_data_collection_service,
 )
-from src.app.tutor.domain.models import ExtractorOutput, TutorSyllabusRequest
 
 
 async def fake_run_in_threadpool(func, *args, **kwargs):
@@ -312,15 +311,8 @@ class TestRegisterSyllabus(unittest.IsolatedAsyncioTestCase):
 
         await dc.register_syllabus_data(
             session_id=uuid.uuid4(),
-            input_data=TutorSyllabusRequest(
-                course_title="course title",
-                level="level",
-                duration="duration",
-                description="description",
-                documents=[],
-                extracts=[ExtractorOutput(summary="summary", themes=[])],
-                nb_results=1,
-            ),
+            user_data='{"course_title": "course title"}',
+            documents=[],
             agent_answer="SyllabusResponse content",
             feature="syllabus_creation",
         )

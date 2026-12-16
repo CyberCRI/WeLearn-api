@@ -15,6 +15,7 @@ from welearn_database.data.enumeration import AuthEventType
 from welearn_database.data.models import AuthEvent, InferredUser, Session
 
 from src.app.core.config import settings
+from src.app.shared.infra import sessions
 from src.app.tests.data_collection.sqlite_db import make_sqlite_session_maker
 from src.app.tests.user.test_keycloak import (
     CLIENT_ID,
@@ -39,9 +40,10 @@ class AuthEventsDbTestCase(unittest.TestCase):
 
     def setUp(self):
         self.engine, self.s_maker = make_sqlite_session_maker()
-        patcher = mock.patch.object(queries, "session_maker", self.s_maker)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in (queries, sessions):
+            patcher = mock.patch.object(module, "session_maker", self.s_maker)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(self.engine.dispose)
 
     def _add_user(self, keycloak_id: uuid.UUID | None = None) -> uuid.UUID:

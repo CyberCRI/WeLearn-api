@@ -1,4 +1,3 @@
-import json
 import re
 import uuid
 from datetime import datetime, timedelta
@@ -23,11 +22,10 @@ from src.app.data_collection.infra.queries import (
     write_user_query,
 )
 from src.app.shared.domain.documents import EnhancedDocumentSlice
+from src.app.shared.infra.consents import has_granted_consent_sync
+from src.app.shared.infra.sessions import get_user_from_session_id
 from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
-from src.app.tutor.domain.models import SyllabusFeedback, TutorSyllabusRequest
-from src.app.user.infra.consents import has_granted_consent_sync
-from src.app.user.infra.queries import get_user_from_session_id
 
 logger = utils_logger(__name__)
 
@@ -141,10 +139,15 @@ class DataCollection:
     async def register_syllabus_data(
         self,
         session_id: uuid.UUID | None,
-        input_data: TutorSyllabusRequest | SyllabusFeedback,
+        user_data: str,
+        documents: list[EnhancedDocumentSlice],
         agent_answer: str,
         feature: Literal["syllabus_creation", "syllabus_feedback"],
     ) -> uuid.UUID | None:
+        """
+        `user_data` is what the user sent, as the text stored in the chat_message
+        row; `documents` are the sources the syllabus was built from.
+        """
         if not self.should_collect:
             logger.info("data_collection is not enabled.")
             return None
@@ -163,19 +166,6 @@ class DataCollection:
                 get_last_syllabus_conversation_id, user_id
             )
 
-        user_data = None
-
-        if isinstance(input_data, TutorSyllabusRequest):
-            user_data = {
-                "course_title": input_data.course_title,
-                "level": input_data.level,
-                "duration": input_data.duration,
-                "description": input_data.description,
-            }
-            user_data = json.dumps(user_data)
-        elif isinstance(input_data, SyllabusFeedback):
-            user_data = input_data.feedback
-
         conversation_id, chat_msg_id = await run_in_threadpool(
             write_user_query, user_id, user_data, conversation_id, feature
         )
@@ -189,11 +179,11 @@ class DataCollection:
             feature,
         )
 
-        if input_data.documents:
+        if documents:
             await run_in_threadpool(
                 write_returned_docs,
                 chat_msg_id,
-                [doc for doc in input_data.documents],
+                list(documents),
                 True,
             )
 

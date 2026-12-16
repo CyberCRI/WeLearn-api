@@ -8,12 +8,12 @@ from welearn_database.data.enumeration import ConsentPurpose
 from welearn_database.data.models import Consent, InferredUser
 
 from src.app.core.config import settings
-from src.app.tests.data_collection.sqlite_db import make_sqlite_session_maker
-from src.app.user.domain.models import ConsentPurposes
-from src.app.user.infra.consents import (
+from src.app.shared.infra.consents import (
     get_latest_consents_sync,
     has_granted_consent_sync,
 )
+from src.app.tests.data_collection.sqlite_db import make_sqlite_session_maker
+from src.app.user.domain.models import ConsentPurposes
 from src.app.user.services import account
 from src.app.user.services import consents as consents_service
 from src.main import app
@@ -27,7 +27,7 @@ client = TestClient(app)
 def use_consent_db(test: unittest.TestCase):
     """Patch a fresh database with the guest and the account in for `test`."""
     engine, s_maker = make_sqlite_session_maker()
-    patcher = mock.patch("src.app.user.infra.consents.session_maker", s_maker)
+    patcher = mock.patch("src.app.shared.infra.consents.session_maker", s_maker)
     patcher.start()
     test.addCleanup(patcher.stop)
     test.addCleanup(engine.dispose)

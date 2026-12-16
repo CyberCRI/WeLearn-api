@@ -11,6 +11,7 @@ from src.app.shared.domain.exceptions import (
     SessionNotFoundError,
     UserNotFoundError,
 )
+from src.app.shared.infra import sessions
 from src.app.tests.data_collection.sqlite_db import make_sqlite_session_maker
 from src.app.user.infra import queries
 
@@ -18,9 +19,10 @@ from src.app.user.infra import queries
 class UserQueriesTestBase(unittest.TestCase):
     def setUp(self):
         self.engine, self.s_maker = make_sqlite_session_maker()
-        patcher = patch("src.app.user.infra.queries.session_maker", self.s_maker)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in ("src.app.user.infra.queries", "src.app.shared.infra.sessions"):
+            patcher = patch(f"{module}.session_maker", self.s_maker)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(self.engine.dispose)
 
         self.user_id = uuid.uuid4()
@@ -66,7 +68,7 @@ class UserQueriesTestBase(unittest.TestCase):
 
 class TestGetUserFromSessionId(UserQueriesTestBase):
     def test_none_session_id(self):
-        self.assertIsNone(queries.get_user_from_session_id(None))
+        self.assertIsNone(sessions.get_user_from_session_id(None))
 
     def test_returns_session_owner(self):
         session_id = uuid.uuid4()
@@ -80,11 +82,11 @@ class TestGetUserFromSessionId(UserQueriesTestBase):
             )
             s.commit()
 
-        self.assertEqual(queries.get_user_from_session_id(session_id), self.user_id)
+        self.assertEqual(sessions.get_user_from_session_id(session_id), self.user_id)
 
     def test_unknown_session_raises(self):
         with self.assertRaises(SessionNotFoundError):
-            queries.get_user_from_session_id(uuid.uuid4())
+            sessions.get_user_from_session_id(uuid.uuid4())
 
 
 class TestGetOrCreateSession(UserQueriesTestBase):
@@ -226,14 +228,14 @@ class TestSessionExpiry(UserQueriesTestBase):
         expired = self._add_session(datetime.now() - timedelta(minutes=1))
 
         with self.assertRaises(SessionNotFoundError):
-            queries.get_user_from_session_id(expired)
+            sessions.get_user_from_session_id(expired)
 
     def test_strict_lookup_rejects_expired_keycloak_session(self):
         user_id = self._add_keycloak_user()
         expired = self._add_session(datetime.now() - timedelta(days=2), user_id)
 
         with self.assertRaises(SessionNotFoundError):
-            queries.get_user_from_session_id(expired)
+            sessions.get_user_from_session_id(expired)
 
     def test_renewal_lookup_none(self):
         self.assertIsNone(queries.get_user_for_session_renewal(None))
@@ -273,7 +275,7 @@ class TestEndSession(UserQueriesTestBase):
 
         self.assertLessEqual(self._end_at(valid), datetime.now())
         with self.assertRaises(SessionNotFoundError):
-            queries.get_user_from_session_id(valid)
+            sessions.get_user_from_session_id(valid)
 
     def test_unknown_session_is_a_no_op(self):
         valid = self._add_session(datetime.now() + timedelta(hours=1))
@@ -291,7 +293,7 @@ class TestEndSession(UserQueriesTestBase):
         queries.end_session_sync(ended)
 
         self.assertEqual(self._end_at(other), other_end)
-        self.assertEqual(queries.get_user_from_session_id(other), self.user_id)
+        self.assertEqual(sessions.get_user_from_session_id(other), self.user_id)
 
     def test_already_ended_session_is_not_extended(self):
         end_at = datetime.now() - timedelta(days=2)

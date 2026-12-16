@@ -5,13 +5,13 @@ from fastapi.concurrency import run_in_threadpool
 from welearn_database.data.enumeration import AuthEventType
 
 from src.app.shared.domain.exceptions import SessionNotFoundError
+from src.app.shared.infra.sessions import get_user_from_session_id
 from src.app.shared.utils.logger import logger as logger_utils
 from src.app.user.infra.keycloak import get_or_create_keycloak_user
 from src.app.user.infra.queries import (
     get_or_create_session_sync,
     get_or_create_user_sync,
     get_user_for_session_renewal,
-    get_user_from_session_id,
 )
 from src.app.user.services.auth_events import record_auth_event
 from src.app.user.services.limited_access import check_limited_access

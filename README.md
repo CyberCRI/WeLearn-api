@@ -256,7 +256,7 @@ Here’s an overview of the project directory structure:
 - **`.env.example`**: Example environment variable file. Copy this to .env and configure it with your settings.
 - **`Makefile`**: Contains commonly used commands like make run or make test.
 
-The dependency rules between these packages (`shared` never imports a feature, only `src/app/router.py` imports feature routers) are enforced by [import-linter](https://import-linter.readthedocs.io/): the contracts live in `pyproject.toml` and run with `lint-imports` as part of `make lint`.
+The dependency rules between these packages (`shared` never imports a feature, only `src/app/router.py` imports feature routers, a feature imports only the features below it: `chat` / `tutor` / `metric` / `bibliography` → `search` → `user` → `data_collection`) are enforced by [import-linter](https://import-linter.readthedocs.io/): the contracts live in `pyproject.toml` and run with `lint-imports` as part of `make lint`.
 
 ## License
 

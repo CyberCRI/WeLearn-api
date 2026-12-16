@@ -6,6 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from welearn_database.data.enumeration import AuthEventType
 
 from src.app.shared.domain.exceptions import SessionNotFoundError
+from src.app.shared.infra.sessions import get_user_from_session_id
 from src.app.shared.utils.logger import logger as logger_utils
 from src.app.user.infra.keycloak import KeycloakUnavailableError, KeycloakUser
 from src.app.user.infra.keycloak_admin import (
@@ -14,10 +15,7 @@ from src.app.user.infra.keycloak_admin import (
     find_user_id_by_email,
     send_signup_email,
 )
-from src.app.user.infra.queries import (
-    get_or_create_user_from_keycloak_sync,
-    get_user_from_session_id,
-)
+from src.app.user.infra.queries import get_or_create_user_from_keycloak_sync
 from src.app.user.services.auth_events import record_auth_event
 
 logger = logger_utils(__name__)

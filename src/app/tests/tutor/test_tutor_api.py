@@ -1,3 +1,4 @@
+import json
 import time
 import uuid
 from unittest import TestCase
@@ -318,6 +319,16 @@ class TestCreateSyllabus(TutorApiTestCase):
         self.assertEqual(dc_kwargs["session_id"], SESSION_ID)
         self.assertEqual(dc_kwargs["agent_answer"], "final")
         self.assertEqual(dc_kwargs["feature"], "syllabus_creation")
+        self.assertEqual(
+            json.loads(dc_kwargs["user_data"]),
+            {
+                "course_title": "Ecology 101",
+                "level": None,
+                "duration": None,
+                "description": None,
+            },
+        )
+        self.assertEqual(len(dc_kwargs["documents"]), 1)
 
     @patch(f"{ROUTER}.tutor_manager", new_callable=AsyncMock)
     def test_without_session(self, mock_manager):
@@ -394,6 +405,8 @@ class TestSyllabusFeedback(TutorApiTestCase):
         self.assertEqual(dc_kwargs["agent_answer"], "new syllabus")
         self.assertEqual(dc_kwargs["feature"], "syllabus_feedback")
         self.assertEqual(dc_kwargs["session_id"], SESSION_ID)
+        self.assertEqual(dc_kwargs["user_data"], "more sessions please")
+        self.assertEqual(dc_kwargs["documents"], [])
 
     @patch(f"{ROUTER}.apply_feedback", new_callable=AsyncMock)
     def test_feedback_error_is_reraised(self, mock_feedback):
