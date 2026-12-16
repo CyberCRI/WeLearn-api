@@ -39,7 +39,8 @@ config:
     LLM_TEMPERATURE: 0.2
     TUTOR_SINGLE_PASS: "true"
     MCP_ENABLED: "true"
-    MISTRAL_LLM_MODEL_NAME: mistral-small-latest
+    # DeepSeek V4.1 Flash, served by Mistral's API: the chat and the tutor
+    MISTRAL_LLM_MODEL_NAME: deepseek-v4-1-flash-1017
     QDRANT_HOST: "http://qdrant.qdrant"
     QDRANT_PORT: "6333"
     MODELS_FOLDER_ROOTS: "/models"
