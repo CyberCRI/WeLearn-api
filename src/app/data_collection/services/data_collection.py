@@ -1,5 +1,6 @@
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -228,7 +229,14 @@ class DataCollection:
         answer_content: str,
         sources: list[EnhancedDocumentSlice],
         feature: str | None = "chat",
+        asked_at: datetime | None = None,
+        sdg_filter: Sequence[int] | None = None,
+        corpora: Sequence[str] | None = None,
     ) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """
+        `asked_at` is when the request arrived: this runs once the answer is
+        ready, so without it the question would get the answer's time.
+        """
         if not self.should_collect:
             logger.info("data_collection is not enabled.")
             return None, None
@@ -240,8 +248,13 @@ class DataCollection:
             return None, None
 
         conversation_id, chat_msg_id = await run_in_threadpool(
-            write_user_query, user_id, user_query, conversation_id, feature
+            write_user_query, user_id, user_query, conversation_id, feature, asked_at
         )
+
+        if sdg_filter or corpora:
+            await run_in_threadpool(
+                write_filters_search, chat_msg_id, sdg_filter, corpora
+            )
 
         message_id = await run_in_threadpool(
             write_chat_answer,
