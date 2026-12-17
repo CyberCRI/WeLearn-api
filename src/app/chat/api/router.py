@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -302,6 +303,7 @@ async def agent_response(
     data_collection=Depends(get_data_collection_service),
     quota: GuestQuota = Depends(guest_quota("chat")),
 ):
+    asked_at = datetime.now()
     session_id = extract_session_cookie(request)
     thread_id = _resolve_thread_id(body.thread_id)
     trace_context = _build_agent_trace_context(
@@ -349,6 +351,9 @@ async def agent_response(
             conversation_id=thread_id,
             answer_content=content,
             sources=docs,
+            asked_at=asked_at,
+            sdg_filter=body.sdg_filter,
+            corpora=body.corpora,
         )
 
         agent_ans = {

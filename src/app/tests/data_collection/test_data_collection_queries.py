@@ -137,6 +137,14 @@ class TestWriteUserQuery(DataCollectionQueriesTestBase):
         self.assertEqual(rows[0].conversation_id, given)
         self.assertIsNone(rows[0].original_feature_name)
 
+    def test_uses_the_given_created_at(self):
+        asked_at = datetime(2027, 1, 15, 9, 30, 0)
+
+        queries.write_user_query(self.user_id, "q", None, "chat", asked_at)
+
+        rows = self._all(ChatMessage)
+        self.assertEqual(rows[0].created_at, asked_at)
+
 
 class TestWriteChatAnswer(DataCollectionQueriesTestBase):
     def test_writes_answer_without_docs(self):

@@ -1,6 +1,7 @@
 import logging
 import unittest
 import uuid
+from datetime import datetime
 from unittest import mock
 
 import psycopg
@@ -296,7 +297,32 @@ class ChatRouterTests(unittest.TestCase):
             conversation_id=generated,
             answer_content="final answer",
             sources=None,
+            asked_at=mock.ANY,
+            sdg_filter=[6],
+            corpora=None,
         )
+
+    def test_agent_records_the_question_time_before_the_answer(self):
+        answered_at = []
+
+        async def answer(**kwargs):
+            answered_at.append(datetime.now())
+            return {"messages": [HumanMessage(content="q"), AIMessage(content="a")]}
+
+        self.chat.agent_message.side_effect = answer
+
+        response = self.client.post(
+            f"{QNA_URL}/chat/agent",
+            json={"query": "q", "corpora": ["conversation"]},
+            headers=HEADERS,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        kwargs = self.data_collection.register_chat_data.await_args.kwargs
+        self.assertIsInstance(kwargs["asked_at"], datetime)
+        self.assertLessEqual(kwargs["asked_at"], answered_at[0])
+        self.assertEqual(kwargs["corpora"], ("conversation",))
+        self.assertIsNone(kwargs["sdg_filter"])
 
     def test_agent_keeps_given_thread_id(self):
         thread_id = uuid.uuid4()

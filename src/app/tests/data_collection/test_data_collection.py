@@ -1,5 +1,6 @@
 import unittest
 import uuid
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 from fastapi import HTTPException
@@ -125,6 +126,90 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, (conversation_id, message_id))
+
+    @patch(
+        "src.app.data_collection.services.data_collection.run_in_threadpool",
+        side_effect=fake_run_in_threadpool,
+    )
+    @patch("src.app.data_collection.services.data_collection.write_filters_search")
+    @patch("src.app.data_collection.services.data_collection.write_chat_answer")
+    @patch("src.app.data_collection.services.data_collection.write_user_query")
+    @patch("src.app.data_collection.services.data_collection.get_user_from_session_id")
+    @patch(
+        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
+    )
+    async def test_register_chat_data_keeps_question_time_and_filters(
+        self,
+        mock_campaign,
+        mock_get_user,
+        mock_write_query,
+        mock_write_answer,
+        mock_write_filters,
+        _,
+    ):
+        mock_campaign.return_value = MagicMock(is_active=True)
+        user_id = uuid.uuid4()
+        conversation_id = uuid.uuid4()
+        question_id = uuid.uuid4()
+        mock_get_user.return_value = user_id
+        mock_write_query.return_value = (conversation_id, question_id)
+        mock_write_answer.return_value = uuid.uuid4()
+        asked_at = datetime(2027, 1, 15, 9, 30, 0)
+
+        dc = DataCollection(origin="workshop.example.com")
+        await dc.register_chat_data(
+            session_id=str(uuid.uuid4()),
+            user_query="hello",
+            conversation_id=conversation_id,
+            answer_content="hi",
+            sources=[],
+            asked_at=asked_at,
+            sdg_filter=[6],
+            corpora=["conversation"],
+        )
+
+        # the question keeps the time the request arrived, not the answer's
+        mock_write_query.assert_called_once_with(
+            user_id, "hello", conversation_id, "chat", asked_at
+        )
+        # the filters go on the question, as for a search
+        mock_write_filters.assert_called_once_with(question_id, [6], ["conversation"])
+
+    @patch(
+        "src.app.data_collection.services.data_collection.run_in_threadpool",
+        side_effect=fake_run_in_threadpool,
+    )
+    @patch("src.app.data_collection.services.data_collection.write_filters_search")
+    @patch("src.app.data_collection.services.data_collection.write_chat_answer")
+    @patch("src.app.data_collection.services.data_collection.write_user_query")
+    @patch("src.app.data_collection.services.data_collection.get_user_from_session_id")
+    @patch(
+        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
+    )
+    async def test_register_chat_data_without_filters_writes_none(
+        self,
+        mock_campaign,
+        mock_get_user,
+        mock_write_query,
+        mock_write_answer,
+        mock_write_filters,
+        _,
+    ):
+        mock_campaign.return_value = MagicMock(is_active=True)
+        mock_get_user.return_value = uuid.uuid4()
+        mock_write_query.return_value = (uuid.uuid4(), uuid.uuid4())
+        mock_write_answer.return_value = uuid.uuid4()
+
+        dc = DataCollection(origin="workshop.example.com")
+        await dc.register_chat_data(
+            session_id=str(uuid.uuid4()),
+            user_query="hello",
+            conversation_id=None,
+            answer_content="hi",
+            sources=[],
+        )
+
+        mock_write_filters.assert_not_called()
 
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",

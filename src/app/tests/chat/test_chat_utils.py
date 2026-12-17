@@ -1,6 +1,7 @@
 import json
 import unittest
 import uuid
+from datetime import datetime
 from unittest import mock
 
 import psycopg
@@ -154,6 +155,40 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
         data_collection.register_chat_data.assert_called_once()
         _, kwargs = data_collection.register_chat_data.call_args
         self.assertEqual(kwargs["sources"], [{"id": "fallback-doc"}])
+
+    async def test_registers_question_time_and_filters(self):
+        streamed_at = []
+
+        async def fake_stream(**kwargs):
+            streamed_at.append(datetime.now())
+            yield {"status": "streaming", "content": "answer"}
+
+        data_collection = mock.Mock()
+        data_collection.register_chat_data = mock.AsyncMock(
+            return_value=(None, uuid.uuid4())
+        )
+
+        with mock.patch.object(
+            chat_utils, "_stream_agent_with_memory", side_effect=fake_stream
+        ):
+            [
+                event
+                async for event in chat_utils._stream_agent_response(
+                    memory=mock.Mock(),
+                    body=mock.Mock(query="q", sdg_filter=[6], corpora=["conversation"]),
+                    chatfactory=mock.Mock(),
+                    sp=mock.Mock(),
+                    background_tasks=mock.Mock(),
+                    data_collection=data_collection,
+                    session_id=None,
+                    thread_id=uuid.uuid4(),
+                )
+            ]
+
+        _, kwargs = data_collection.register_chat_data.call_args
+        self.assertLessEqual(kwargs["asked_at"], streamed_at[0])
+        self.assertEqual(kwargs["sdg_filter"], [6])
+        self.assertEqual(kwargs["corpora"], ["conversation"])
 
     async def _final_event(self, fake_stream):
         data_collection = mock.Mock()

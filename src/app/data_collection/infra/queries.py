@@ -1,5 +1,7 @@
 # src/app/data_collection/infra/queries.py
 import uuid
+from collections.abc import Sequence
+from datetime import datetime
 from enum import Enum
 from uuid import UUID
 
@@ -54,6 +56,7 @@ def write_user_query(
     query_content: str,
     conversation_id: UUID | None,
     feature: str | None = None,
+    created_at: datetime | None = None,
 ) -> tuple[UUID, UUID]:
     """
     Write a user query to the chat in the database.
@@ -61,6 +64,8 @@ def write_user_query(
         user_id:  The ID of the user.
         query_content: The content of the user query.
         conversation_id: Key used for aggregated messages together, if None a new is generated in the API
+        created_at: When the user asked; defaults to the time of the insert,
+            which for a chat is after the answer
 
     Returns:
         The ID of the new chat message entry.
@@ -74,6 +79,8 @@ def write_user_query(
         conversation_id=conversation_id,
         original_feature_name=feature,
     )
+    if created_at:
+        chat_msg.created_at = created_at
     with session_maker() as session:
         session.add(chat_msg)
         session.commit()
@@ -200,7 +207,7 @@ def write_returned_docs(
 
 
 def write_filters_search(
-    message_id: UUID, sdg_filter: list[int] | None, corpora: list[str] | None
+    message_id: UUID, sdg_filter: Sequence[int] | None, corpora: Sequence[str] | None
 ) -> None:
     filter_entries = []
     for sdg in sdg_filter or []:

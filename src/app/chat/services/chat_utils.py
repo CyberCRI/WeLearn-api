@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import datetime
 from typing import Any, AsyncGenerator, Awaitable, Callable, cast
 from uuid import UUID
 
@@ -142,6 +143,9 @@ async def _register_stream_chat_data(
     conversation_id: UUID,
     answer_content: str,
     sources: Any,
+    asked_at: datetime,
+    sdg_filter: list[int] | None,
+    corpora: tuple[str, ...] | None,
 ) -> Any:
     _, message_id = await data_collection.register_chat_data(
         session_id=session_id,
@@ -149,6 +153,9 @@ async def _register_stream_chat_data(
         conversation_id=conversation_id,
         answer_content=answer_content,
         sources=sources,
+        asked_at=asked_at,
+        sdg_filter=sdg_filter,
+        corpora=corpora,
     )
     return message_id
 
@@ -171,6 +178,7 @@ async def _stream_agent_response(
     `on_failure` runs when the agent fails before streaming any content: the
     guest got nothing, so the quota counted for the request is given back.
     """
+    asked_at = datetime.now()
     final_content = ""
     docs = None
     has_streamed_content = False
@@ -233,6 +241,9 @@ async def _stream_agent_response(
             conversation_id=thread_id,
             answer_content=final_content,
             sources=docs,
+            asked_at=asked_at,
+            sdg_filter=body.sdg_filter,
+            corpora=body.corpora,
         )
         final_payload = {**final_payload, "message_id": message_id}
     except Exception as e:
