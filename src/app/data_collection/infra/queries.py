@@ -231,28 +231,60 @@ def write_filters_search(
         session.commit()
 
 
-def update_returned_document_click(document_id: UUID, message_id: UUID) -> None:
+def update_returned_document_click(
+    document_id: UUID,
+    message_id: UUID | None = None,
+    thread_id: UUID | None = None,
+) -> bool:
     """
-    Write a click on a returned document to the database.
-    Args:
-        document_id: The ID of the document that was clicked.
-        message_id: The ID of the chat message associated with the document.
+    Mark a returned document as clicked, with the time of its first click.
+
+    The row of `message_id` comes first. When it is missing or stale (the
+    document came from an earlier answer), the click goes to the latest
+    answer of the conversation that returned the document: `thread_id`, or
+    else the conversation of `message_id`.
 
     Returns:
-        None
+        Whether a row was marked.
     """
     with session_maker() as session:
-        returned_doc = (
-            session.query(ReturnedDocument)
-            .filter(
-                ReturnedDocument.document_id == document_id,
-                ReturnedDocument.message_id == message_id,
-            )
-            .first()
-        )
-        if returned_doc:
-            returned_doc.is_clicked = True
-            session.commit()
+        returned_doc = None
+        if message_id:
+            returned_doc = session.scalars(
+                select(ReturnedDocument).where(
+                    ReturnedDocument.document_id == document_id,
+                    ReturnedDocument.message_id == message_id,
+                )
+            ).first()
+
+        if returned_doc is None:
+            conversation_id = thread_id
+            if conversation_id is None and message_id:
+                conversation_id = session.scalar(
+                    select(ChatMessage.conversation_id).where(
+                        ChatMessage.id == message_id
+                    )
+                )
+            if conversation_id:
+                returned_doc = session.scalars(
+                    select(ReturnedDocument)
+                    .join(ChatMessage, ReturnedDocument.message_id == ChatMessage.id)
+                    .where(
+                        ChatMessage.conversation_id == conversation_id,
+                        ReturnedDocument.document_id == document_id,
+                    )
+                    .order_by(ChatMessage.created_at.desc())
+                    .limit(1)
+                ).first()
+
+        if returned_doc is None:
+            return False
+
+        returned_doc.is_clicked = True
+        if returned_doc.clicked_at is None:
+            returned_doc.clicked_at = func.now()
+        session.commit()
+        return True
 
 
 def get_research_invite_sync(

@@ -1574,13 +1574,33 @@
             "type": "string"
           },
           "message_id": {
-            "format": "uuid",
-            "title": "Message Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer or search that returned the document.",
+            "title": "Message Id"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat thread of the click. Used when message_id is missing or is not the message that returned the document: the click then goes to the latest answer of the thread that returned it.",
+            "title": "Thread Id"
           }
         },
         "required": [
-          "message_id",
           "doc_id"
         ],
         "title": "DocumentClickUpdateResponse",

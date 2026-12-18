@@ -270,6 +270,22 @@ class TestSyllabusLookups(DataCollectionQueriesTestBase):
 
 
 class TestUpdateReturnedDocumentClick(DataCollectionQueriesTestBase):
+    def _answer(self, conversation_id, created_at, *doc_ids):
+        msg_id, _ = self._add_message(
+            "chat", created_at, conversation_id=conversation_id
+        )
+        queries.write_returned_docs(msg_id, [_enhanced_slice(d) for d in doc_ids])
+        return msg_id
+
+    def _clicks(self):
+        return {
+            (r.message_id, r.document_id): (r.is_clicked, r.clicked_at)
+            for r in self._all(ReturnedDocument)
+        }
+
+    def _clicked(self):
+        return {key for key, (is_clicked, _) in self._clicks().items() if is_clicked}
+
     def test_marks_matching_document_clicked(self):
         msg_id, _ = self._add_message("search", datetime.now())
         other_msg_id, _ = self._add_message("search", datetime.now())
@@ -277,18 +293,101 @@ class TestUpdateReturnedDocumentClick(DataCollectionQueriesTestBase):
         queries.write_returned_docs(msg_id, [_enhanced_slice(doc_id)])
         queries.write_returned_docs(other_msg_id, [_enhanced_slice(doc_id)])
 
-        queries.update_returned_document_click(doc_id, msg_id)
+        self.assertTrue(queries.update_returned_document_click(doc_id, msg_id))
 
         clicked = {r.message_id: r.is_clicked for r in self._all(ReturnedDocument)}
         self.assertEqual(clicked, {msg_id: True, other_msg_id: False})
+
+    def test_the_click_time_is_set(self):
+        doc_id = uuid.uuid4()
+        msg_id = self._answer(uuid.uuid4(), datetime.now(), doc_id)
+
+        queries.update_returned_document_click(doc_id, msg_id)
+
+        _, clicked_at = self._clicks()[(msg_id, doc_id)]
+        self.assertIsInstance(clicked_at, datetime)
+
+    def test_a_second_click_keeps_the_first_click_time(self):
+        doc_id = uuid.uuid4()
+        msg_id = self._answer(uuid.uuid4(), datetime.now(), doc_id)
+        first = datetime(2027, 1, 15, 10, 0)
+        with self.s_maker() as s:
+            row = s.query(ReturnedDocument).one()
+            row.is_clicked, row.clicked_at = True, first
+            s.commit()
+
+        queries.update_returned_document_click(doc_id, msg_id)
+
+        self.assertEqual(self._clicks()[(msg_id, doc_id)], (True, first))
 
     def test_unknown_document_is_noop(self):
         msg_id, _ = self._add_message("search", datetime.now())
         queries.write_returned_docs(msg_id, [_enhanced_slice(uuid.uuid4())])
 
-        queries.update_returned_document_click(uuid.uuid4(), msg_id)
+        self.assertFalse(queries.update_returned_document_click(uuid.uuid4(), msg_id))
 
         self.assertFalse(self._all(ReturnedDocument)[0].is_clicked)
+        self.assertIsNone(self._all(ReturnedDocument)[0].clicked_at)
+
+    def test_by_thread_the_latest_answer_that_returned_the_document(self):
+        thread, doc_id, now = uuid.uuid4(), uuid.uuid4(), datetime.now()
+        self._answer(thread, now - timedelta(minutes=3), doc_id)
+        latest = self._answer(thread, now - timedelta(minutes=2), doc_id)
+        self._answer(thread, now - timedelta(minutes=1), uuid.uuid4())
+        self._answer(uuid.uuid4(), now, doc_id)
+
+        self.assertTrue(
+            queries.update_returned_document_click(doc_id, thread_id=thread)
+        )
+
+        self.assertEqual(self._clicked(), {(latest, doc_id)})
+
+    def test_a_stale_message_id_falls_back_to_its_thread(self):
+        thread, doc_id, now = uuid.uuid4(), uuid.uuid4(), datetime.now()
+        earlier = self._answer(thread, now - timedelta(minutes=1), doc_id)
+        last = self._answer(thread, now, uuid.uuid4())
+
+        # the document came from an earlier answer, the click names the last one
+        self.assertTrue(queries.update_returned_document_click(doc_id, last))
+
+        self.assertEqual(self._clicked(), {(earlier, doc_id)})
+
+    def test_the_message_id_wins_when_it_matches(self):
+        thread, doc_id, now = uuid.uuid4(), uuid.uuid4(), datetime.now()
+        earlier = self._answer(thread, now - timedelta(minutes=1), doc_id)
+        self._answer(thread, now, doc_id)
+
+        queries.update_returned_document_click(doc_id, earlier, thread)
+
+        self.assertEqual(self._clicked(), {(earlier, doc_id)})
+
+    def test_the_thread_wins_over_a_stale_message_of_another_thread(self):
+        thread, doc_id, now = uuid.uuid4(), uuid.uuid4(), datetime.now()
+        in_thread = self._answer(thread, now - timedelta(minutes=1), doc_id)
+        other = self._answer(uuid.uuid4(), now, uuid.uuid4())
+        self._answer(uuid.uuid4(), now, doc_id)
+
+        queries.update_returned_document_click(doc_id, other, thread)
+
+        self.assertEqual(self._clicked(), {(in_thread, doc_id)})
+
+    def test_nothing_matches(self):
+        thread, doc_id = uuid.uuid4(), uuid.uuid4()
+        self._answer(thread, datetime.now(), uuid.uuid4())
+
+        for message_id, thread_id in (
+            (None, thread),
+            (uuid.uuid4(), None),
+            (None, uuid.uuid4()),
+            (None, None),
+        ):
+            with self.subTest(message_id=message_id, thread_id=thread_id):
+                self.assertFalse(
+                    queries.update_returned_document_click(
+                        doc_id, message_id, thread_id
+                    )
+                )
+        self.assertEqual(self._clicked(), set())
 
 
 class TestGetCurrentDataCollectionCampaign(DataCollectionQueriesTestBase):

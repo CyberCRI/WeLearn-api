@@ -63,8 +63,32 @@ class MetricDataCollectionRoutesTests(unittest.TestCase):
         self.assertEqual(response.json(), "updated")
         # no session in HEADERS
         self.data_collection.register_document_click.assert_awaited_once_with(
-            doc_id, message_id, None
+            doc_id, message_id, None, thread_id=None
         )
+
+    def test_clicked_document_by_thread(self):
+        doc_id, thread_id = uuid.uuid4(), uuid.uuid4()
+
+        response = self.client.post(
+            f"{METRIC_URL}/clicked_document",
+            json={"doc_id": str(doc_id), "thread_id": str(thread_id)},
+            headers=HEADERS,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.data_collection.register_document_click.assert_awaited_once_with(
+            doc_id, None, None, thread_id=thread_id
+        )
+
+    def test_clicked_document_needs_a_message_or_a_thread(self):
+        response = self.client.post(
+            f"{METRIC_URL}/clicked_document",
+            json={"doc_id": str(uuid.uuid4())},
+            headers=HEADERS,
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.data_collection.register_document_click.assert_not_awaited()
 
     def test_clicked_document_rejects_invalid_ids(self):
         response = self.client.post(

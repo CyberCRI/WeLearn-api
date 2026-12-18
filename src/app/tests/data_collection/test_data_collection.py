@@ -284,7 +284,33 @@ class TestRegisterDocumentClick(unittest.IsolatedAsyncioTestCase):
 
         await dc.register_document_click(doc_id, message_id)
 
-        mock_update.assert_called_once_with(doc_id, message_id)
+        mock_update.assert_called_once_with(doc_id, message_id, None)
+
+    @patch(
+        "src.app.data_collection.services.data_collection.run_in_threadpool",
+        side_effect=fake_run_in_threadpool,
+    )
+    @patch(
+        "src.app.data_collection.services.data_collection.update_returned_document_click"
+    )
+    @patch(
+        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
+    )
+    async def test_register_document_click_by_thread(
+        self, mock_campaign, mock_update, _
+    ):
+        mock_campaign.return_value = MagicMock(is_active=True)
+        mock_update.return_value = False
+        dc = DataCollection(origin="workshop.example.com")
+        doc_id, thread_id = uuid.uuid4(), uuid.uuid4()
+
+        with self.assertLogs(
+            "src.app.data_collection.services.data_collection", "INFO"
+        ) as logs:
+            await dc.register_document_click(doc_id, None, thread_id=thread_id)
+
+        mock_update.assert_called_once_with(doc_id, None, thread_id)
+        self.assertIn("no returned document matches", "\n".join(logs.output))
 
 
 class TestRegisterDownloadSyllabus(unittest.IsolatedAsyncioTestCase):
