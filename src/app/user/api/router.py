@@ -1,7 +1,7 @@
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from welearn_database.data.enumeration import ConsentPurpose
 
@@ -28,6 +28,7 @@ from src.app.user.domain.models import (
     InstitutionData,
     InstitutionDataResponse,
     LogoutResponse,
+    ResearchInviteResponse,
     SignUpRequest,
     SignUpResponse,
     UniversityRequest,
@@ -56,7 +57,12 @@ from src.app.user.services.account import (
     verify_account_token,
 )
 from src.app.user.services.auth_events import record_logout
-from src.app.user.services.consents import get_consents, require_consent, save_consents
+from src.app.user.services.consents import (
+    get_consents,
+    get_research_invite,
+    require_consent,
+    save_consents,
+)
 from src.app.user.services.guest_quota import (
     GUEST_QUOTA_RESPONSES,
     NEW_GUEST_RATE_LIMITED_RESPONSES,
@@ -527,6 +533,25 @@ CONSENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 
+ADD_CONSENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **CONSENTS_RESPONSES,
+    401: {
+        "model": ErrorResponse,
+        "description": (
+            "No session cookie or bearer token, invalid or expired token, or an "
+            "`invite_code` sent by a guest (code ACCOUNT_REQUIRED)"
+        ),
+    },
+    403: {
+        "model": ErrorResponse,
+        "description": (
+            "The access of a time-limited account has ended (code ACCESS_EXPIRED), "
+            "or the `invite_code` cannot be used: INVITE_NOT_FOUND, STUDY_OVER or "
+            "WRONG_IDENTITY_PROVIDER"
+        ),
+    },
+}
+
 
 @router.get(
     "/consents",
@@ -547,7 +572,7 @@ async def get_user_consents(request: Request) -> ConsentsResponse:
     "/consents",
     summary="Record the user's privacy choices",
     response_model=ConsentsResponse,
-    responses=CONSENTS_RESPONSES,
+    responses=ADD_CONSENTS_RESPONSES,
 )
 async def add_user_consents(
     request: Request, data: ConsentsRequest
@@ -555,7 +580,32 @@ async def add_user_consents(
     """
     Record each choice as a new row, kept as proof; a refusal too. Answers the
     choices in force afterwards, as GET /consents does.
+
+    A research choice with `invite_code` joins the study of that invitation
+    link: it needs an account logged in through one of the study's identity
+    providers while the study is open.
     """
     user_id = await resolve_request_user(request)
-    await save_consents(user_id, data)
+    account = await verify_account_token(request) if data.invite_code else None
+    await save_consents(user_id, data, account)
     return await get_consents(request, user_id)
+
+
+@router.get(
+    "/research-invites/{code}",
+    summary="Whether the caller can join the study of an invitation link",
+    response_model=ResearchInviteResponse,
+    responses=BEARER_TOKEN_RESPONSES,
+)
+async def get_user_research_invite(
+    request: Request, code: Annotated[str, Path(min_length=1, max_length=64)]
+) -> ResearchInviteResponse:
+    """
+    Not eligible, with the reason, for an unknown code, a study that is over, a
+    guest (no bearer token) or a login through another identity provider than
+    the study's. `answered` tells whether the account has already made a
+    research choice for this study.
+    """
+    account = await verify_account_token(request)
+    user_id = await resolve_request_user(request) if account else None
+    return await get_research_invite(code, account, user_id)

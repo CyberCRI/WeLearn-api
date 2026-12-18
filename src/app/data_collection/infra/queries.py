@@ -6,7 +6,7 @@ from enum import Enum
 from uuid import UUID
 
 from qdrant_client.http.models import ScoredPoint
-from sqlalchemy import func
+from sqlalchemy import and_, func, select
 from welearn_database.data.models import (
     AnalyticForm,
     ChatMessage,
@@ -14,6 +14,7 @@ from welearn_database.data.models import (
     FilterType,
     FilterUsedInQuery,
     QuestionType,
+    ResearchCohort,
     ReturnedDocument,
 )
 
@@ -252,6 +253,30 @@ def update_returned_document_click(document_id: UUID, message_id: UUID) -> None:
         if returned_doc:
             returned_doc.is_clicked = True
             session.commit()
+
+
+def get_research_invite_sync(
+    code: str,
+) -> tuple[ResearchCohort, DataCollectionCampaignManagement, bool] | None:
+    """
+    The cohort of an invitation code, its campaign, and whether the campaign is
+    open (active and not ended); None for an unknown code.
+    """
+    campaign = DataCollectionCampaignManagement
+    with session_maker() as session:
+        row = session.execute(
+            select(
+                ResearchCohort,
+                campaign,
+                and_(campaign.is_active, campaign.end_at > func.now()),
+            )
+            .join(campaign, campaign.id == ResearchCohort.campaign_id)
+            .where(ResearchCohort.code == code)
+        ).first()
+    if row is None:
+        return None
+    cohort, cohort_campaign, is_open = row
+    return cohort, cohort_campaign, bool(is_open)
 
 
 def get_current_data_collection_campaign() -> DataCollectionCampaignManagement | None:
