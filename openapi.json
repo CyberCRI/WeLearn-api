@@ -1304,6 +1304,19 @@
             "title": "Choices",
             "type": "array"
           },
+          "invite_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Code"
+          },
           "policy_version": {
             "maxLength": 32,
             "title": "Policy Version",
@@ -2278,6 +2291,64 @@
           "answer_type"
         ],
         "title": "RegisterFormAnswerBody",
+        "type": "object"
+      },
+      "ResearchInviteRefusal": {
+        "description": "Why an invitation link cannot enrol the caller in its study.",
+        "enum": [
+          "INVITE_NOT_FOUND",
+          "STUDY_OVER",
+          "ACCOUNT_REQUIRED",
+          "WRONG_IDENTITY_PROVIDER"
+        ],
+        "title": "ResearchInviteRefusal",
+        "type": "string"
+      },
+      "ResearchInviteResponse": {
+        "description": "Whether the caller can join the study of an invitation link. `label` (the\ngroup) and `identity_providers` (the logins the study accepts, empty: any)\nare set once the code exists and its study is open.",
+        "properties": {
+          "answered": {
+            "default": false,
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "identity_providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Identity Providers",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchInviteRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "eligible"
+        ],
+        "title": "ResearchInviteResponse",
         "type": "object"
       },
       "RowCorpusQtyDocInfo": {
@@ -5918,7 +5989,7 @@
         ]
       },
       "post": {
-        "description": "Record each choice as a new row, kept as proof; a refusal too. Answers the\nchoices in force afterwards, as GET /consents does.",
+        "description": "Record each choice as a new row, kept as proof; a refusal too. Answers the\nchoices in force afterwards, as GET /consents does.\n\nA research choice with `invite_code` joins the study of that invitation\nlink: it needs an account logged in through one of the study's identity\nproviders while the study is open.",
         "operationId": "user-add_user_consents",
         "requestBody": {
           "content": {
@@ -5949,7 +6020,7 @@
                 }
               }
             },
-            "description": "No session cookie or bearer token, or invalid or expired token"
+            "description": "No session cookie or bearer token, invalid or expired token, or an `invite_code` sent by a guest (code ACCOUNT_REQUIRED)"
           },
           "403": {
             "content": {
@@ -5959,7 +6030,7 @@
                 }
               }
             },
-            "description": "The access of a time-limited account (Google or email/password login) has ended (code ACCESS_EXPIRED)"
+            "description": "The access of a time-limited account has ended (code ACCESS_EXPIRED), or the `invite_code` cannot be used: INVITE_NOT_FOUND, STUDY_OVER or WRONG_IDENTITY_PROVIDER"
           },
           "503": {
             "content": {
@@ -6148,6 +6219,86 @@
           }
         ],
         "summary": "End the current session",
+        "tags": [
+          "user"
+        ]
+      }
+    },
+    "/api/v1/user/research-invites/{code}": {
+      "get": {
+        "description": "Not eligible, with the reason, for an unknown code, a study that is over, a\nguest (no bearer token) or a login through another identity provider than\nthe study's. `answered` tells whether the account has already made a\nresearch choice for this study.",
+        "operationId": "user-get_user_research_invite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchInviteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid or expired token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The access of a time-limited account (Google or email/password login) has ended (code ACCESS_EXPIRED)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Keycloak unavailable, or bearer tokens not accepted because Keycloak is not configured (code AUTH_NOT_CONFIGURED)"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "summary": "Whether the caller can join the study of an invitation link",
         "tags": [
           "user"
         ]

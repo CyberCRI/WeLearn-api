@@ -3,8 +3,17 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 from welearn_database.data.enumeration import ConsentPurpose, ConsentSource
+
+from src.app.data_collection.domain.models import ResearchInviteRefusal
 
 # basic shape check; Keycloak validates the address itself
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -177,6 +186,9 @@ class ConsentsRequest(BaseModel):
     ]
     # where the choice was made
     source: ConsentSource
+    # the code of the study invitation link the research choice answers;
+    # without it, a research choice stays tied to the user's latest study
+    invite_code: Annotated[str, Field(min_length=1, max_length=64)] | None = None
 
     @field_validator("choices")
     @classmethod
@@ -185,6 +197,18 @@ class ConsentsRequest(BaseModel):
         if len(set(purposes)) != len(purposes):
             raise ValueError("Each purpose may appear only once")
         return choices
+
+    @model_validator(mode="after")
+    def invite_code_needs_a_research_choice(self):
+        if self.invite_code is not None and self.research_choice is None:
+            raise ValueError("invite_code needs a research choice")
+        return self
+
+    @property
+    def research_choice(self) -> ConsentChoice | None:
+        return next(
+            (c for c in self.choices if c.purpose == ConsentPurpose.RESEARCH), None
+        )
 
 
 class ConsentState(BaseModel):
@@ -216,3 +240,19 @@ class ConsentsResponse(BaseModel):
     # whether this origin collects research data now (origin prefix and active
     # campaign), so the client knows whether to ask for the research choice
     research_collection_active: bool
+
+
+class ResearchInviteResponse(BaseModel):
+    """
+    Whether the caller can join the study of an invitation link. `label` (the
+    group) and `identity_providers` (the logins the study accepts, empty: any)
+    are set once the code exists and its study is open.
+    """
+
+    eligible: bool
+    # why not, when not eligible
+    reason: ResearchInviteRefusal | None = None
+    label: str | None = None
+    identity_providers: list[str] = Field(default_factory=list)
+    # the user has already made a research choice for this study
+    answered: bool = False

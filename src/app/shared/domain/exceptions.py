@@ -82,6 +82,17 @@ class ConsentRequiredError(WeLearnError):
     default_code = "CONSENT_REQUIRED"
 
 
+class ResearchInviteError(WeLearnError):
+    """
+    Raised when a research choice comes with an invitation code the user
+    cannot use; the code says why (a ResearchInviteRefusal)
+    """
+
+    status_code = status.HTTP_403_FORBIDDEN
+    default_message = "This study invitation cannot be used"
+    default_code = "INVITE_NOT_ELIGIBLE"
+
+
 class UserNotFoundError(WeLearnError):
     """Raised when a user is not found"""
 
