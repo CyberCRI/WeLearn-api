@@ -71,12 +71,15 @@ runOnGpu: false # Schedule on the GPU node pool to lower its cost
 # (including prod). Keep this empty: each values.<env>.yaml lists its own origins.
 allowedHostsRegexes: {}
 
+# Traefik limit per client IP. Its 429 has no CORS headers, so the browser shows a
+# CORS error. The client's start-up after a login sends about 20 requests at once
+# (each call plus its preflight), and a classroom behind one IP shares the limit.
 rateLimiting:
   enabled: false
   middlewareName: "{{ $.Values.fullName }}-ratelimit"
-  average: 50
+  average: 300
   period: 10s
-  burst: 10
+  burst: 100
 
 topologySpreadConstraints:
   - topologyKey: kubernetes.io/hostname
