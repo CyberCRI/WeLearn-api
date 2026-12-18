@@ -120,7 +120,9 @@ class ConsentRouteTests(unittest.TestCase):
             ),
             mock.patch(
                 "src.app.user.services.consents.get_data_collection_service",
-                return_value=mock.MagicMock(should_collect=True),
+                return_value=mock.MagicMock(
+                    research_collection_active=mock.AsyncMock(return_value=True)
+                ),
             ),
         ):
             patcher.start()
@@ -220,7 +222,9 @@ class ConsentRouteTests(unittest.TestCase):
     def test_research_collection_inactive(self):
         with mock.patch(
             "src.app.user.services.consents.get_data_collection_service",
-            return_value=mock.MagicMock(should_collect=False),
+            return_value=mock.MagicMock(
+                research_collection_active=mock.AsyncMock(return_value=False)
+            ),
         ):
             response = client.get(BASE, headers=self.guest_headers)
         self.assertFalse(response.json()["research_collection_active"])

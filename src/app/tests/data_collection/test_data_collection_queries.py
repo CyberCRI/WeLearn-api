@@ -311,13 +311,23 @@ class TestGetCurrentDataCollectionCampaign(DataCollectionQueriesTestBase):
 
         self.assertIsNone(queries.get_current_data_collection_campaign())
 
-    def test_returns_earliest_ending_future_campaign(self):
+    def test_returns_earliest_ending_active_campaign(self):
         self._add_campaign(datetime(2000, 1, 1))
         self._add_campaign(datetime(2999, 1, 1))
-        soonest = self._add_campaign(datetime(2998, 1, 1), is_active=False)
+        soonest = self._add_campaign(datetime(2998, 1, 1))
 
         campaign = queries.get_current_data_collection_campaign()
 
         self.assertIsNotNone(campaign)
         self.assertEqual(campaign.id, soonest)
-        self.assertFalse(campaign.is_active)
+
+    def test_an_inactive_campaign_does_not_hide_an_active_one(self):
+        self._add_campaign(datetime(2998, 1, 1), is_active=False)
+        active = self._add_campaign(datetime(2999, 1, 1))
+
+        self.assertEqual(queries.get_current_data_collection_campaign().id, active)
+
+    def test_only_inactive_campaigns(self):
+        self._add_campaign(datetime(2999, 1, 1), is_active=False)
+
+        self.assertIsNone(queries.get_current_data_collection_campaign())

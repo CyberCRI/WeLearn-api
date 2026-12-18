@@ -280,10 +280,14 @@ def get_research_invite_sync(
 
 
 def get_current_data_collection_campaign() -> DataCollectionCampaignManagement | None:
+    """The active campaign that ends first, among those not ended."""
     with session_maker() as session:
         campaign = (
             session.query(DataCollectionCampaignManagement)
-            .filter(DataCollectionCampaignManagement.end_at > func.now())
+            .filter(
+                DataCollectionCampaignManagement.is_active.is_(True),
+                DataCollectionCampaignManagement.end_at > func.now(),
+            )
             .order_by(DataCollectionCampaignManagement.end_at)
             .first()
         )

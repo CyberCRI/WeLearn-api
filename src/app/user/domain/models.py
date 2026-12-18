@@ -237,8 +237,9 @@ class ConsentPurposes(BaseModel):
 
 class ConsentsResponse(BaseModel):
     purposes: ConsentPurposes
-    # whether this origin collects research data now (origin prefix and active
-    # campaign), so the client knows whether to ask for the research choice
+    # whether research data can be collected for the user now (a workshop origin
+    # during a campaign, or an open study the user joined through its
+    # invitation), so the client knows whether to show the research choice
     research_collection_active: bool
 
 

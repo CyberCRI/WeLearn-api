@@ -92,7 +92,7 @@ Code that several features need goes in `shared/`. That includes domain exceptio
   - Optional Keycloak bearer tokens are verified in `user/infra/keycloak.py`.
   - `user/services/session.py` resolves a request to `(user_id, session_id)`.
   - `user/services/auth_events.py` records sign-ups, new accounts, logins (once per Keycloak session, the token's `sid`) and logouts in `user_related.auth_event`, read by Grafana. No email or name is stored, and a failure to record is logged and never breaks authentication.
-  - `data_collection` only records when a campaign is active and the `Origin` matches `DATA_COLLECTION_ORIGIN_PREFIX`.
+  - `data_collection` only records while a campaign is active, for two kinds of users: every user whose `Origin` matches `DATA_COLLECTION_ORIGIN_PREFIX` (workshops), and the participants of a study, who joined it through its invitation link (`research_cohort`) and whose latest research choice for it is a yes. The "any campaign active" state is cached for 6 hours per pod.
 - **DB access:**
   - Queries are synchronous SQLAlchemy calls (`with session_maker() as s:`) in `*/infra/queries.py`.
   - Async routes must call them through `run_in_threadpool`; a few places don't yet, which is a known issue.

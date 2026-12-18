@@ -8,7 +8,11 @@ import uuid
 
 from sqlalchemy import func, select
 from welearn_database.data.enumeration import ConsentPurpose
-from welearn_database.data.models import Consent, ResearchCohort
+from welearn_database.data.models import (
+    Consent,
+    DataCollectionCampaignManagement,
+    ResearchCohort,
+)
 
 from src.app.shared.infra.db import session_maker
 
@@ -108,3 +112,34 @@ def has_research_choice_for_campaign_sync(
             )
             is not None
         )
+
+
+def get_open_study_choices_sync(user_id: uuid.UUID) -> list[bool]:
+    """
+    The user's latest research choice for each open study (active campaign,
+    not ended) they answered through an invitation; empty when they take
+    part in none.
+    """
+    campaign = DataCollectionCampaignManagement
+    rank = (
+        func.row_number()
+        .over(
+            partition_by=ResearchCohort.campaign_id,
+            order_by=(Consent.created_at.desc(), Consent.id.desc()),
+        )
+        .label("rank")
+    )
+    ranked = (
+        select(Consent.granted, rank)
+        .join(ResearchCohort, ResearchCohort.id == Consent.research_cohort_id)
+        .join(campaign, campaign.id == ResearchCohort.campaign_id)
+        .where(
+            (Consent.inferred_user_id == user_id)
+            & (Consent.purpose == ConsentPurpose.RESEARCH)
+            & campaign.is_active.is_(True)
+            & (campaign.end_at > func.now())
+        )
+        .subquery()
+    )
+    with session_maker() as s:
+        return list(s.scalars(select(ranked.c.granted).where(ranked.c.rank == 1)))
