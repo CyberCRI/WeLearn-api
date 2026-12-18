@@ -317,8 +317,9 @@ class DataCollection:
     async def register_document_click(
         self,
         doc_id: uuid.UUID,
-        message_id: uuid.UUID,
+        message_id: uuid.UUID | None,
         session_id: uuid.UUID | None = None,
+        thread_id: uuid.UUID | None = None,
     ) -> None:
         if self.collects_by_origin:
             if settings.CONSENT_CHECKS_ENABLED:
@@ -332,7 +333,11 @@ class DataCollection:
 
         logger.info("data_collection is enabled. Registering document click.")
 
-        await run_in_threadpool(update_returned_document_click, doc_id, message_id)
+        marked = await run_in_threadpool(
+            update_returned_document_click, doc_id, message_id, thread_id
+        )
+        if not marked:
+            logger.info("data_collection: no returned document matches the click.")
 
     async def register_syllabus_download(self, session_id: uuid.UUID | None) -> None:
         user_id = await self._collected_user(session_id)

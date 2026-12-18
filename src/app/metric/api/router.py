@@ -65,7 +65,10 @@ async def update_clicked_doc_from_chat_message(
     data_collection=Depends(get_data_collection_service),
 ) -> str:
     await data_collection.register_document_click(
-        body.doc_id, body.message_id, extract_session_cookie(request)
+        body.doc_id,
+        body.message_id,
+        extract_session_cookie(request),
+        thread_id=body.thread_id,
     )
     return "updated"
 
