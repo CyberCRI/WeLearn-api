@@ -32,7 +32,7 @@ class TestDataCollectionCampaignState(unittest.TestCase):
 
         dc = DataCollection(origin="workshop.example.com")
 
-        self.assertTrue(dc.should_collect)
+        self.assertTrue(dc.collects_by_origin)
 
     @patch(
         "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
@@ -44,7 +44,7 @@ class TestDataCollectionCampaignState(unittest.TestCase):
 
         dc = DataCollection(origin="workshop.example.com")
 
-        self.assertFalse(dc.should_collect)
+        self.assertFalse(dc.collects_by_origin)
 
     @patch(
         "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
@@ -56,7 +56,7 @@ class TestDataCollectionCampaignState(unittest.TestCase):
 
         dc = DataCollection(origin="example.com")
 
-        self.assertFalse(dc.should_collect)
+        self.assertFalse(dc.collects_by_origin)
 
 
 class TestGetDataCollectionService(unittest.TestCase):

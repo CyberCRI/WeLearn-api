@@ -107,8 +107,8 @@ class TestCampaignStateCache(unittest.TestCase):
         first = DataCollection(origin="workshop.example.com")
         second = DataCollection(origin="workshop.example.com")
 
-        self.assertTrue(first.should_collect)
-        self.assertTrue(second.should_collect)
+        self.assertTrue(first.collects_by_origin)
+        self.assertTrue(second.collects_by_origin)
         mock_campaign.assert_called_once()
 
     @patch(f"{MODULE}.get_current_data_collection_campaign")
@@ -133,8 +133,8 @@ class TestCampaignStateCache(unittest.TestCase):
 
         second = DataCollection(origin="workshop.example.com")
 
-        self.assertFalse(first.should_collect)
-        self.assertFalse(second.should_collect)
+        self.assertFalse(first.collects_by_origin)
+        self.assertFalse(second.collects_by_origin)
         self.assertIs(second.get_campaign_state(), False)
         mock_campaign.assert_called_once()
 
@@ -147,8 +147,8 @@ class TestCampaignStateCache(unittest.TestCase):
         first = DataCollection(origin="workshop.example.com")
         second = DataCollection(origin="workshop.example.com")
 
-        self.assertFalse(first.should_collect)
-        self.assertFalse(second.should_collect)
+        self.assertFalse(first.collects_by_origin)
+        self.assertFalse(second.collects_by_origin)
         mock_campaign.assert_called_once()
 
     @patch(f"{MODULE}.get_current_data_collection_campaign")

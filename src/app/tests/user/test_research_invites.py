@@ -195,7 +195,9 @@ class ResearchInviteRouteTests(unittest.TestCase):
             ),
             mock.patch(
                 "src.app.user.services.consents.get_data_collection_service",
-                return_value=mock.MagicMock(should_collect=False),
+                return_value=mock.MagicMock(
+                    research_collection_active=mock.AsyncMock(return_value=False)
+                ),
             ),
         ):
             patcher.start()

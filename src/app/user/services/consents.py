@@ -130,5 +130,7 @@ async def get_consents(request: Request, user_id: uuid.UUID) -> ConsentsResponse
     data_collection = await run_in_threadpool(get_data_collection_service, request)
     return ConsentsResponse(
         purposes=purposes,
-        research_collection_active=data_collection.should_collect,
+        research_collection_active=await data_collection.research_collection_active(
+            user_id
+        ),
     )
