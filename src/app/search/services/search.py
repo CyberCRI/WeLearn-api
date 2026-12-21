@@ -9,6 +9,7 @@ import numpy as np
 import torch
 from fastapi import BackgroundTasks, Depends, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
 from qdrant_client import AsyncQdrantClient
 from qdrant_client import models as qdrant_models
 from qdrant_client.http import exceptions as qdrant_exceptions
@@ -376,11 +377,21 @@ class SearchService:
 
         ret = []
         for d in sorted(enhance_with_rank_data, key=lambda d: d.mmr_rank):
-            ret.append(
-                d.to_enhanced_document_slice(
-                    indexed_document_sdgs=method == SearchMethods.BY_DOCUMENT
+            try:
+                ret.append(
+                    d.to_enhanced_document_slice(
+                        indexed_document_sdgs=method == SearchMethods.BY_DOCUMENT
+                    )
                 )
-            )
+            except ValidationError as e:
+                # one broken document must not fail the whole search
+                logger.warning(
+                    "document_skipped=invalid_payload corpus=%s document_id=%s fields=%s",
+                    d.corpus.source_name,
+                    d.id,
+                    [".".join(map(str, err["loc"])) for err in e.errors()],
+                )
+                continue
 
         return ret
 
