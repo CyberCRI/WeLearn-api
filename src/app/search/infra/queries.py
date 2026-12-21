@@ -3,6 +3,7 @@ import uuid
 from collections import Counter
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import Row, and_, select
 from sqlalchemy.orm import Session, joinedload
 from welearn_database.data.enumeration import Step
@@ -24,6 +25,9 @@ from src.app.shared.domain.documents import (
     EnhancedDocumentSlicePayloadModel,
 )
 from src.app.shared.infra.db import session_maker
+from src.app.shared.utils.logger import logger as logger_utils
+
+logger = logger_utils(__name__)
 
 main_corpus_dict: dict[UUID, Corpus | None] = {}
 
@@ -138,29 +142,35 @@ def get_documents_payload_by_ids_sync(
             short_sdg_list = Counter(
                 [sdg.sdg_number for sdg in sdgs_for_doc]
             ).most_common(2)
-            docs.append(
-                EnhancedDocumentSlice(
-                    score=0.0,
-                    payload=EnhancedDocumentSlicePayloadModel(
-                        document_id=doc.id,
-                        document_title=doc.title,
-                        document_url=doc.url,
-                        document_desc=doc.description,
-                        document_external_id=doc.external_id,
-                        document_sdg=[sdg[0] for sdg in short_sdg_list],
-                        document_details=doc.details,
-                        document_lang=doc.lang,
-                        document_corpus=corpus_relation.corpus.source_name,
-                        document_sub_corpus=(
-                            corpus_relation.sub_corpus.source_name
-                            if corpus_relation.sub_corpus
-                            else None
-                        ),
-                        slice_sdg=None,
-                        slice_content=None,
+            try:
+                payload = EnhancedDocumentSlicePayloadModel(
+                    document_id=doc.id,
+                    document_title=doc.title,
+                    document_url=doc.url,
+                    document_desc=doc.description,
+                    document_external_id=doc.external_id,
+                    document_sdg=[sdg[0] for sdg in short_sdg_list],
+                    document_details=doc.details,
+                    document_lang=doc.lang,
+                    document_corpus=corpus_relation.corpus.source_name,
+                    document_sub_corpus=(
+                        corpus_relation.sub_corpus.source_name
+                        if corpus_relation.sub_corpus
+                        else None
                     ),
+                    slice_sdg=None,
+                    slice_content=None,
                 )
-            )
+            except ValidationError as e:
+                # one broken document must not fail the whole bookmarks response
+                logger.warning(
+                    "document_skipped=invalid_payload corpus=%s document_id=%s fields=%s",
+                    corpus_relation.corpus.source_name,
+                    doc.id,
+                    [".".join(map(str, err["loc"])) for err in e.errors()],
+                )
+                continue
+            docs.append(EnhancedDocumentSlice(score=0.0, payload=payload))
         return docs
 
 

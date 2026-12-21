@@ -21,6 +21,7 @@ from src.app.search.infra.queries import (
     get_collections_info_sync,
     get_corpus_and_sub_corpus_repartition,
     get_documents_according_slice_ids,
+    get_documents_payload_by_ids_sync,
     get_nb_docs_sync,
 )
 
@@ -103,7 +104,9 @@ class SearchQueriesSqliteTests(unittest.TestCase):
     def _new_session(self):
         return Session(self.engine, expire_on_commit=False)
 
-    def _add_document(self, title: str, corpus: Corpus) -> WeLearnDocument:
+    def _add_document(
+        self, title: str, corpus: Corpus, details: object = None
+    ) -> WeLearnDocument:
         doc = WeLearnDocument(
             id=uuid4(),
             url=f"https://example.org/{title}",
@@ -112,7 +115,7 @@ class SearchQueriesSqliteTests(unittest.TestCase):
             lang="en",
             full_content="Lorem ipsum dolor sit amet, consectetur adipiscing elit. Morbi volutpat.",
             description="desc",
-            details={},
+            details={} if details is None else details,
         )
         with Session(self.engine, expire_on_commit=False) as s:
             s.add(doc)
@@ -195,3 +198,26 @@ class SearchQueriesSqliteTests(unittest.TestCase):
 
     def test_get_documents_according_slice_ids_empty(self):
         self.assertEqual(get_documents_according_slice_ids([]), {})
+
+    def test_get_documents_payload_by_ids_sync_returns_the_documents(self):
+        doc = self._add_document("valid", self.parent_corpus)
+
+        # sqlite cannot bind string ids to a Uuid column (Postgres casts them)
+        result = get_documents_payload_by_ids_sync([doc.id])  # type: ignore[list-item]
+
+        self.assertEqual([d.payload.document_id for d in result], [doc.id])
+
+    def test_get_documents_payload_by_ids_sync_skips_an_invalid_document(self):
+        # a `details` value that is not a dict (the World Bank incident) must
+        # drop that one document, not fail the whole bookmarks response
+        valid = self._add_document("valid", self.parent_corpus)
+        broken = self._add_document("broken", self.parent_corpus, details="broken")
+
+        with self.assertLogs("src.app.search.infra.queries", level="WARNING") as logs:
+            result = get_documents_payload_by_ids_sync(
+                [valid.id, broken.id]  # type: ignore[list-item]
+            )
+
+        self.assertEqual([d.payload.document_id for d in result], [valid.id])
+        self.assertIn(str(broken.id), "\n".join(logs.output))
+        self.assertIn("parent", "\n".join(logs.output))
