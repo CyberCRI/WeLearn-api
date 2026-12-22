@@ -73,6 +73,7 @@ async def get_params(
         e = EmptyQueryError()
         bad_request(message=e.message, msg_code=e.msg_code)
 
+    resp.selected_corpora = tuple(body.corpora) if body.corpora else None
     resp.corpora = await resolve_corpora(body.corpora)
 
     return resp
@@ -267,7 +268,7 @@ async def search_all(
         session_id=session_id,
         query=qp.query,
         sdg_filter=qp.sdg_filter,
-        corpora=qp.corpora,
+        corpora=qp.selected_corpora,
         search_results=res,
         feature="search",
     )
