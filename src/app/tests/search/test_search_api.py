@@ -232,6 +232,25 @@ class DefaultCorpusTests(IsolatedAsyncioTestCase):
             self.assertEqual(params.corpora, ("hidden",))
             visible_corpora.assert_not_called()
 
+    async def test_the_user_selection_is_kept_apart(self):
+        with patch(
+            "src.app.search.services.search.get_visible_corpora_sync",
+            return_value=("visible", "uncategorized"),
+        ):
+            for corpora, selected in (
+                (None, None),
+                ([], None),
+                (["hidden"], ("hidden",)),
+            ):
+                with self.subTest(corpora=corpora):
+                    params = await get_params(
+                        body=SearchQuery(query="water", corpora=corpora),
+                        nb_results=30,
+                        relevance_factor=1,
+                        concatenate=True,
+                    )
+                    self.assertEqual(params.selected_corpora, selected)
+
     def test_visible_corpora_excludes_only_hidden_categories(self):
         engine = create_engine(
             "sqlite://",
@@ -836,3 +855,50 @@ class SearchNotFoundMappingTests(IsolatedAsyncioTestCase):
                         response.json(),
                         {"detail": {"message": error.message, "code": code}},
                     )
+
+
+@mock.patch(
+    "src.app.shared.infra.security.check_api_key_sync",
+    new=mock.MagicMock(return_value=True),
+)
+@patch(
+    "src.app.search.services.search.get_visible_corpora_sync",
+    new=mock.MagicMock(return_value=("visible", "uncategorized")),
+)
+class RecordedCorporaTests(IsolatedAsyncioTestCase):
+    """A search records the corpora the user chose, not every corpus searched."""
+
+    def setUp(self):
+        self.sp = mock.MagicMock()
+        self.sp.search_handler = mock.AsyncMock(return_value=[mock.MagicMock()])
+        self.data_collection = mock.MagicMock()
+        self.data_collection.register_search_data = mock.AsyncMock(return_value=None)
+        app.dependency_overrides[get_search_service] = lambda: self.sp
+        app.dependency_overrides[get_data_collection_service] = (
+            lambda: self.data_collection
+        )
+        self.addCleanup(app.dependency_overrides.clear)
+
+    def search(self, body):
+        with patch("src.app.search.api.router.SearchOutput", mock.MagicMock()):
+            client.post(
+                f"{settings.API_V1_STR}/search/by_document",
+                json=body,
+                headers={"X-API-Key": "test"},
+            )
+        return self.data_collection.register_search_data.call_args.kwargs
+
+    def test_nothing_selected_records_no_corpus(self):
+        for body in ({"query": "water"}, {"query": "water", "corpora": []}):
+            with self.subTest(body=body):
+                recorded = self.search(body)
+
+                self.assertIsNone(recorded["corpora"])
+                # the search itself still runs on every visible corpus
+                qp = self.sp.search_handler.call_args.kwargs["qp"]
+                self.assertEqual(qp.corpora, ("visible", "uncategorized"))
+
+    def test_a_selection_is_recorded_as_given(self):
+        recorded = self.search({"query": "water", "corpora": ["conversation"]})
+
+        self.assertEqual(recorded["corpora"], ("conversation",))

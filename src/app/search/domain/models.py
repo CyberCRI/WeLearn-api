@@ -124,6 +124,13 @@ class EnhancedSearchQuery(SDGFilter):
         default=None,
         description="Optional corpus tuple used to scope the search.",
     )
+    selected_corpora: tuple[str, ...] | None = Field(
+        default=None,
+        description=(
+            "The corpora the user selected, None when they selected none: then "
+            "`corpora` holds every visible corpus. Research data records this one."
+        ),
+    )
     lang: list[str] | None = Field(
         default=None,
         description="Optional language filters applied by the search backend.",
