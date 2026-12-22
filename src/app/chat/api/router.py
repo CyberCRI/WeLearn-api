@@ -13,6 +13,7 @@ from src.app.chat.services.abst_chat import get_chat_service
 from src.app.chat.services.chat_utils import _resolve_thread_id, _stream_agent_response
 from src.app.chat.services.helpers import (
     citations_removed,
+    cited_doc_numbers,
     latest_tool_docs,
     message_text,
 )
@@ -354,6 +355,7 @@ async def agent_response(
             asked_at=asked_at,
             sdg_filter=body.sdg_filter,
             corpora=body.corpora,
+            cited_doc_numbers=cited_doc_numbers(content),
         )
 
         agent_ans = {

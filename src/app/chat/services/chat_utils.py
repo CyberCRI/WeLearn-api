@@ -9,7 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from src.app.chat.domain import models
-from src.app.chat.services.helpers import validate_citations
+from src.app.chat.services.helpers import cited_doc_numbers, validate_citations
 from src.app.search.services.search import SearchService
 from src.app.shared.utils.db_errors import describe_error
 from src.app.shared.utils.logger import logger as utils_logger
@@ -156,6 +156,7 @@ async def _register_stream_chat_data(
         asked_at=asked_at,
         sdg_filter=sdg_filter,
         corpora=corpora,
+        cited_doc_numbers=cited_doc_numbers(answer_content),
     )
     return message_id
 

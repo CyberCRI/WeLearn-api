@@ -94,6 +94,7 @@ def write_chat_answer(
     docs: list[EnhancedDocumentSlice | ScoredPoint] | None,
     conversation_id: UUID,
     feature: str | None = None,
+    cited: set[int] | None = None,
 ) -> UUID:
     """
     Write a chat answer to the database along with the referenced documents.
@@ -102,6 +103,8 @@ def write_chat_answer(
         answer: The content of the chat answer.
         docs: The list of documents referenced in the answer.
         conversation_id: Key used for aggregated messages together
+        cited: The numbers (from 1) of the docs the answer cites; see
+            `write_returned_docs`.
 
     Returns:
         The ID of the new chat message entry and the list of returned document IDs.
@@ -122,7 +125,7 @@ def write_chat_answer(
         session.commit()
 
     if docs:
-        write_returned_docs(chat_msg_id, docs)
+        write_returned_docs(chat_msg_id, docs, cited=cited)
 
     return chat_msg_id
 
@@ -180,15 +183,19 @@ def write_returned_docs(
     message_id: UUID,
     docs: list[EnhancedDocumentSlice | ScoredPoint],
     is_clicked: bool = False,
+    cited: set[int] | None = None,
 ) -> None:
     """
     Register the returned documents for a chat message in the database.
     Args:
         message_id: The ID of the chat message.
         docs: The list of documents to register.
+        cited: For a chat answer, the numbers of the docs it cites, counting
+            from 1 in `docs` order: those are the ones the user sees. None
+            leaves `is_cited` empty, as for a search or a syllabus.
     """
     returned_docs = []
-    for doc in docs:
+    for number, doc in enumerate(docs, start=1):
         if isinstance(doc, ScoredPoint):
             doc = EnhancedDocumentSlice(
                 score=0.0,
@@ -199,6 +206,7 @@ def write_returned_docs(
             message_id=message_id,
             document_id=doc.payload.document_id,
             is_clicked=is_clicked,
+            is_cited=None if cited is None else number in cited,
         )
         returned_docs.append(returned_doc)
 

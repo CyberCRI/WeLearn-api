@@ -256,6 +256,25 @@ class TestStreamAgentResponse(unittest.IsolatedAsyncioTestCase):
         _, kwargs = data_collection.register_chat_data.call_args
         self.assertEqual(kwargs["answer_content"], expected)
 
+    async def test_registers_the_docs_the_checked_answer_cites(self):
+        docs = [
+            {"document_url": "https://example.org/doc1"},
+            {"document_url": "https://example.org/doc2"},
+        ]
+
+        async def fake_stream(**kwargs):
+            yield {"status": "processing", "docs": docs}
+            yield {"status": "streaming", "content": "Water [Doc 2]. "}
+            yield {
+                "status": "streaming",
+                "content": "Invented [[Doc 1]](https://fake.example/x).",
+            }
+
+        _, data_collection = await self._final_event(fake_stream)
+
+        _, kwargs = data_collection.register_chat_data.call_args
+        self.assertEqual(kwargs["cited_doc_numbers"], {2})
+
     async def test_final_event_omits_final_content_when_nothing_to_linkify(self):
         async def fake_stream(**kwargs):
             yield {"status": "streaming", "content": "No citation here."}

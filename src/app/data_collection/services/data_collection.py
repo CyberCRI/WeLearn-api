@@ -282,10 +282,13 @@ class DataCollection:
         asked_at: datetime | None = None,
         sdg_filter: Sequence[int] | None = None,
         corpora: Sequence[str] | None = None,
+        cited_doc_numbers: set[int] | None = None,
     ) -> tuple[uuid.UUID | None, uuid.UUID | None]:
         """
         `asked_at` is when the request arrived: this runs once the answer is
         ready, so without it the question would get the answer's time.
+        `cited_doc_numbers` are the `sources` the answer cites, counting from
+        1: the ones the user sees among all the search returned.
         """
         user_id = await self._collected_user(session_id)
         if user_id is None:
@@ -310,6 +313,7 @@ class DataCollection:
             sources,  # type: ignore
             conversation_id,
             feature,
+            cited_doc_numbers,
         )
 
         return conversation_id, message_id
