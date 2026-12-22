@@ -79,7 +79,7 @@ class OpenStudyChoicesQueryTests(unittest.TestCase):
 
 
 class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
-    """A study participant on the normal app origin (not a workshop)."""
+    """A study participant: a yes to an open study they joined."""
 
     def setUp(self):
         for name, kwargs in {
@@ -93,7 +93,6 @@ class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patcher.stop)
         self.get_user = self._patch("get_user_from_session_id", return_value=ACCOUNT)
         self.choices = self._patch("get_open_study_choices_sync", return_value=[True])
-        self.granted = self._patch("has_granted_consent_sync")
         self.write_user_query = self._patch(
             "write_user_query", return_value=(uuid.uuid4(), uuid.uuid4())
         )
@@ -102,7 +101,7 @@ class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
         self.update_click = self._patch("update_returned_document_click")
         reset_campaign_cache()
         self.addCleanup(reset_campaign_cache)
-        self.dc = DataCollection(origin="welearn-demo.learningplanetinstitute.org")
+        self.dc = DataCollection()
 
     def _patch(self, name, **kwargs):
         patcher = mock.patch(f"{MODULE}.{name}", **kwargs)
@@ -112,19 +111,10 @@ class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
     async def search(self, session_id=SESSION):
         return await self.dc.register_search_data(session_id, "query", [])
 
-    def test_the_origin_path_is_off(self):
-        self.assertTrue(self.dc.is_campaign_active)
-        self.assertFalse(self.dc.collects_by_origin)
-
-    async def test_a_yes_is_recorded_whatever_the_consent_checks(self):
-        for checks in (False, True):
-            with self.subTest(checks=checks):
-                with mock.patch(f"{MODULE}.settings.CONSENT_CHECKS_ENABLED", checks):
-                    self.assertIsNotNone(await self.search())
+    async def test_a_yes_is_recorded(self):
+        self.assertIsNotNone(await self.search())
         self.get_user.assert_called_with(SESSION)
         self.choices.assert_called_with(ACCOUNT)
-        # the participant path reads the study choices, not the global one
-        self.granted.assert_not_called()
 
     async def test_every_kind_of_data_is_recorded(self):
         await self.dc.register_chat_data(SESSION, "q", None, "a", [])
@@ -167,7 +157,7 @@ class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch(
             f"{MODULE}.get_current_data_collection_campaign", return_value=None
         ):
-            dc = DataCollection(origin="welearn-demo.learningplanetinstitute.org")
+            dc = DataCollection()
 
         self.assertIsNone(await dc.register_search_data(SESSION, "query", []))
         self.assertFalse(await dc.research_collection_active(ACCOUNT))
@@ -179,12 +169,6 @@ class ParticipantCollectionTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(choices=choices):
                 self.choices.return_value = choices
                 self.assertIs(await self.dc.research_collection_active(ACCOUNT), active)
-
-    async def test_research_collection_active_on_a_workshop_origin(self):
-        dc = DataCollection(origin="workshop.example.com")
-
-        self.assertTrue(await dc.research_collection_active(ACCOUNT))
-        self.choices.assert_not_called()
 
 
 @mock.patch(

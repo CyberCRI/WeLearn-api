@@ -3,18 +3,28 @@ import uuid
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
-from fastapi import HTTPException
-from starlette.requests import Request
-
 from src.app.data_collection.services.data_collection import (
     DataCollection,
     _cache,
     get_data_collection_service,
 )
 
+MODULE = "src.app.data_collection.services.data_collection"
+
 
 async def fake_run_in_threadpool(func, *args, **kwargs):
     return func(*args, **kwargs)
+
+
+class _Participant:
+    """The session's user said yes to an open study they joined."""
+
+    def setUp(self):
+        _cache["is_campaign_active"] = None
+        _cache["expires"] = None
+        patcher = patch(f"{MODULE}.get_open_study_choices_sync", return_value=[True])
+        self.study_choices = patcher.start()
+        self.addCleanup(patcher.stop)
 
 
 class TestDataCollectionCampaignState(unittest.TestCase):
@@ -22,76 +32,29 @@ class TestDataCollectionCampaignState(unittest.TestCase):
         _cache["is_campaign_active"] = None
         _cache["expires"] = None
 
-    @patch(
-        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
-    )
+    @patch(f"{MODULE}.get_current_data_collection_campaign")
     def test_campaign_active(self, mock_get_campaign):
-        mock_campaign = MagicMock()
-        mock_campaign.is_active = True
-        mock_get_campaign.return_value = mock_campaign
+        mock_get_campaign.return_value = MagicMock(is_active=True)
 
-        dc = DataCollection(origin="workshop.example.com")
+        self.assertTrue(DataCollection().is_campaign_active)
 
-        self.assertTrue(dc.collects_by_origin)
-
-    @patch(
-        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
-    )
+    @patch(f"{MODULE}.get_current_data_collection_campaign")
     def test_campaign_inactive(self, mock_get_campaign):
-        mock_campaign = MagicMock()
-        mock_campaign.is_active = False
-        mock_get_campaign.return_value = mock_campaign
+        mock_get_campaign.return_value = MagicMock(is_active=False)
 
-        dc = DataCollection(origin="workshop.example.com")
-
-        self.assertFalse(dc.collects_by_origin)
-
-    @patch(
-        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
-    )
-    def test_non_workshop_origin(self, mock_get_campaign):
-        mock_campaign = MagicMock()
-        mock_campaign.is_active = True
-        mock_get_campaign.return_value = mock_campaign
-
-        dc = DataCollection(origin="example.com")
-
-        self.assertFalse(dc.collects_by_origin)
+        self.assertFalse(DataCollection().is_campaign_active)
 
 
 class TestGetDataCollectionService(unittest.TestCase):
-    @patch("src.app.data_collection.services.data_collection.DataCollection")
-    def test_origin_is_optional(self, mock_data_collection):
-        request = Request(
-            {
-                "type": "http",
-                "headers": [],
-            }
-        )
+    @patch(f"{MODULE}.DataCollection")
+    def test_builds_the_service(self, mock_data_collection):
+        service = get_data_collection_service()
 
-        get_data_collection_service(request)
-
-        mock_data_collection.assert_called_once_with(origin="")
-
-    @patch("src.app.data_collection.services.data_collection.DataCollection")
-    def test_origin_is_normalized(self, mock_data_collection):
-        request = Request(
-            {
-                "type": "http",
-                "headers": [(b"origin", b"https://www.example.com")],
-            }
-        )
-
-        get_data_collection_service(request)
-
-        mock_data_collection.assert_called_once_with(origin="example.com")
+        mock_data_collection.assert_called_once_with()
+        self.assertIs(service, mock_data_collection.return_value)
 
 
-class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        _cache["is_campaign_active"] = True
-        _cache["expires"] = None
-
+class TestRegisterChatData(_Participant, unittest.IsolatedAsyncioTestCase):
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
@@ -115,7 +78,7 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         mock_write_query.return_value = (conversation_id, message_id)
         mock_write_answer.return_value = message_id
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
 
         result = await dc.register_chat_data(
             session_id=str(uuid.uuid4()),
@@ -149,7 +112,7 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         mock_write_query.return_value = (conversation_id, uuid.uuid4())
         mock_write_answer.return_value = uuid.uuid4()
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
         await dc.register_chat_data(
             session_id=str(uuid.uuid4()),
             user_query="hello",
@@ -197,7 +160,7 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         mock_write_answer.return_value = uuid.uuid4()
         asked_at = datetime(2027, 1, 15, 9, 30, 0)
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
         await dc.register_chat_data(
             session_id=str(uuid.uuid4()),
             user_query="hello",
@@ -241,7 +204,7 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         mock_write_query.return_value = (uuid.uuid4(), uuid.uuid4())
         mock_write_answer.return_value = uuid.uuid4()
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
         await dc.register_chat_data(
             session_id=str(uuid.uuid4()),
             user_query="hello",
@@ -256,30 +219,33 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
     )
-    @patch("src.app.data_collection.services.data_collection.write_chat_answer")
     @patch("src.app.data_collection.services.data_collection.write_user_query")
     @patch("src.app.data_collection.services.data_collection.get_user_from_session_id")
     @patch(
         "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
     )
-    async def test_register_chat_data_no_session(self, *args):
-        dc = DataCollection(origin="workshop.example.com")
+    async def test_register_chat_data_no_session_records_nothing(
+        self, mock_campaign, mock_get_user, mock_write_query, _
+    ):
+        mock_campaign.return_value = MagicMock(is_active=True)
 
-        with self.assertRaises(HTTPException) as ctx:
-            await dc.register_chat_data(
-                session_id=None,
-                user_query="hello",
-                conversation_id=None,
-                answer_content="hi",
-                sources=[],
-            )
+        result = await DataCollection().register_chat_data(
+            session_id=None,
+            user_query="hello",
+            conversation_id=None,
+            answer_content="hi",
+            sources=[],
+        )
 
-        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertEqual(result, (None, None))
+        mock_get_user.assert_not_called()
+        mock_write_query.assert_not_called()
 
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
     )
+    @patch("src.app.data_collection.services.data_collection.write_user_query")
     @patch(
         "src.app.data_collection.services.data_collection.get_user_from_session_id",
         return_value=None,
@@ -287,24 +253,24 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
     @patch(
         "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
     )
-    async def test_register_chat_data_user_not_found(self, mock_campaign, _, __):
+    async def test_register_chat_data_user_not_found_records_nothing(
+        self, mock_campaign, _, mock_write_query, __
+    ):
         mock_campaign.return_value = MagicMock(is_active=True)
 
-        dc = DataCollection(origin="workshop.example.com")
+        result = await DataCollection().register_chat_data(
+            session_id=str(uuid.uuid4()),
+            user_query="hello",
+            conversation_id=None,
+            answer_content="hi",
+            sources=[],
+        )
 
-        with self.assertRaises(HTTPException) as ctx:
-            await dc.register_chat_data(
-                session_id=str(uuid.uuid4()),
-                user_query="hello",
-                conversation_id=None,
-                answer_content="hi",
-                sources=[],
-            )
-
-        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertEqual(result, (None, None))
+        mock_write_query.assert_not_called()
 
 
-class TestRegisterDocumentClick(unittest.IsolatedAsyncioTestCase):
+class TestRegisterDocumentClick(_Participant, unittest.IsolatedAsyncioTestCase):
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
@@ -318,12 +284,13 @@ class TestRegisterDocumentClick(unittest.IsolatedAsyncioTestCase):
     async def test_register_document_click(self, mock_campaign, mock_update, _):
         mock_campaign.return_value = MagicMock(is_active=True)
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
 
         doc_id = uuid.uuid4()
         message_id = uuid.uuid4()
 
-        await dc.register_document_click(doc_id, message_id)
+        with patch(f"{MODULE}.get_user_from_session_id", return_value=uuid.uuid4()):
+            await dc.register_document_click(doc_id, message_id, uuid.uuid4())
 
         mock_update.assert_called_once_with(doc_id, message_id, None)
 
@@ -342,19 +309,22 @@ class TestRegisterDocumentClick(unittest.IsolatedAsyncioTestCase):
     ):
         mock_campaign.return_value = MagicMock(is_active=True)
         mock_update.return_value = False
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
         doc_id, thread_id = uuid.uuid4(), uuid.uuid4()
 
-        with self.assertLogs(
-            "src.app.data_collection.services.data_collection", "INFO"
-        ) as logs:
-            await dc.register_document_click(doc_id, None, thread_id=thread_id)
+        with (
+            patch(f"{MODULE}.get_user_from_session_id", return_value=uuid.uuid4()),
+            self.assertLogs(MODULE, "INFO") as logs,
+        ):
+            await dc.register_document_click(
+                doc_id, None, uuid.uuid4(), thread_id=thread_id
+            )
 
         mock_update.assert_called_once_with(doc_id, None, thread_id)
         self.assertIn("no returned document matches", "\n".join(logs.output))
 
 
-class TestRegisterDownloadSyllabus(unittest.IsolatedAsyncioTestCase):
+class TestRegisterDownloadSyllabus(_Participant, unittest.IsolatedAsyncioTestCase):
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
@@ -385,14 +355,14 @@ class TestRegisterDownloadSyllabus(unittest.IsolatedAsyncioTestCase):
         mock_get_user.return_value = user_id
         mock_get_last_syllabus_id.return_value = syllabus_id
 
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
 
         await dc.register_syllabus_download(session_id=uuid.uuid4())
 
         mock_update_syllabus.assert_called_once_with(syllabus_id)
 
 
-class TestRegisterSyllabus(unittest.IsolatedAsyncioTestCase):
+class TestRegisterSyllabus(_Participant, unittest.IsolatedAsyncioTestCase):
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",
         side_effect=fake_run_in_threadpool,
@@ -420,7 +390,7 @@ class TestRegisterSyllabus(unittest.IsolatedAsyncioTestCase):
 
         mock_get_user.return_value = user_id
         mock_get_last_syllabus_conversation_id.return_value = conversation_id
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
 
         await dc.register_syllabus_update(
             session_id=uuid.uuid4(),
@@ -459,7 +429,7 @@ class TestRegisterSyllabus(unittest.IsolatedAsyncioTestCase):
         mock_get_user.return_value = user_id
         mock_write_user_query.return_value = (conversation_id, message_id)
         mock_write_chat_answer.return_value = message_id
-        dc = DataCollection(origin="workshop.example.com")
+        dc = DataCollection()
 
         await dc.register_syllabus_data(
             session_id=uuid.uuid4(),

@@ -2,7 +2,6 @@ import unittest
 import uuid
 from unittest.mock import MagicMock, call, patch
 
-from fastapi import HTTPException
 from qdrant_client.http.models import ScoredPoint
 from welearn_database.data.models import QuestionType
 
@@ -42,7 +41,7 @@ def _make_service(collect: bool) -> DataCollection:
     _cache["expires"] = None
     with patch(f"{MODULE}.get_current_data_collection_campaign") as campaign:
         campaign.return_value = MagicMock(is_active=collect)
-        return DataCollection(origin="workshop.example.com")
+        return DataCollection()
 
 
 class _ServiceTestBase(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +61,9 @@ class _ServiceTestBase(unittest.IsolatedAsyncioTestCase):
         self.get_last_syllabus_id = self._patch("get_last_syllabus_id_for_user")
         self.update_retrieved = self._patch("update_syllabus_retrieved_status")
         self.register_form = self._patch("register_form_answers_sync")
+        # the session's user said yes to an open study they joined
+        self.study_choices = self._patch("get_open_study_choices_sync")
+        self.study_choices.return_value = [True]
 
         self.user_id = uuid.uuid4()
         self.get_user.return_value = self.user_id
@@ -104,11 +106,11 @@ class TestCampaignStateCache(unittest.TestCase):
     def test_campaign_state_is_cached(self, mock_campaign):
         mock_campaign.return_value = MagicMock(is_active=True)
 
-        first = DataCollection(origin="workshop.example.com")
-        second = DataCollection(origin="workshop.example.com")
+        first = DataCollection()
+        second = DataCollection()
 
-        self.assertTrue(first.collects_by_origin)
-        self.assertTrue(second.collects_by_origin)
+        self.assertTrue(first.is_campaign_active)
+        self.assertTrue(second.is_campaign_active)
         mock_campaign.assert_called_once()
 
     @patch(f"{MODULE}.get_current_data_collection_campaign")
@@ -127,14 +129,14 @@ class TestCampaignStateCache(unittest.TestCase):
 
     @patch(f"{MODULE}.get_current_data_collection_campaign", return_value=None)
     def test_no_campaign_is_cached_as_inactive(self, mock_campaign):
-        first = DataCollection(origin="workshop.example.com")
+        first = DataCollection()
 
         self.assertIs(_cache["is_campaign_active"], False)
 
-        second = DataCollection(origin="workshop.example.com")
+        second = DataCollection()
 
-        self.assertFalse(first.collects_by_origin)
-        self.assertFalse(second.collects_by_origin)
+        self.assertFalse(first.is_campaign_active)
+        self.assertFalse(second.is_campaign_active)
         self.assertIs(second.get_campaign_state(), False)
         mock_campaign.assert_called_once()
 
@@ -144,11 +146,11 @@ class TestCampaignStateCache(unittest.TestCase):
         # used to read as True on the cache-hit path.
         mock_campaign.return_value = MagicMock(is_active=False)
 
-        first = DataCollection(origin="workshop.example.com")
-        second = DataCollection(origin="workshop.example.com")
+        first = DataCollection()
+        second = DataCollection()
 
-        self.assertFalse(first.collects_by_origin)
-        self.assertFalse(second.collects_by_origin)
+        self.assertFalse(first.is_campaign_active)
+        self.assertFalse(second.is_campaign_active)
         mock_campaign.assert_called_once()
 
     @patch(f"{MODULE}.get_current_data_collection_campaign")
@@ -217,26 +219,21 @@ class TestMissingSessionOrUser(_ServiceTestBase):
             "syllabus_download": lambda: self.dc.register_syllabus_download(session_id),
         }
 
-    async def test_missing_session_id_raises_401(self):
+    async def test_missing_session_id_records_nothing(self):
         for name, make_call in self._calls(None).items():
             with self.subTest(name):
-                with self.assertRaises(HTTPException) as ctx:
-                    await make_call()
-                self.assertEqual(ctx.exception.status_code, 401)
-                self.assertEqual(ctx.exception.detail["code"], "SESSION_ID_NOT_FOUND")
+                await make_call()
         self.get_user.assert_not_called()
         self.assert_nothing_written()
 
-    async def test_unknown_user_raises_401(self):
+    async def test_unknown_user_records_nothing(self):
         self.get_user.return_value = None
         session_id = uuid.uuid4()
         for name, make_call in self._calls(session_id).items():
             with self.subTest(name):
-                with self.assertRaises(HTTPException) as ctx:
-                    await make_call()
-                self.assertEqual(ctx.exception.status_code, 401)
-                self.assertEqual(ctx.exception.detail["code"], "USER_NOT_FOUND")
+                await make_call()
         self.get_user.assert_called_with(session_id)
+        self.study_choices.assert_not_called()
         self.assert_nothing_written()
 
 
@@ -358,16 +355,12 @@ class TestRegisterFormAnswer(_ServiceTestBase):
         )
 
 
-class TestResearchConsent(_ServiceTestBase):
-    """With CONSENT_CHECKS_ENABLED, research data needs the user's yes."""
+class TestStudyChoice(_ServiceTestBase):
+    """Research data needs a yes to an open study the user joined."""
 
     def setUp(self):
         super().setUp()
-        self.granted = self._patch("has_granted_consent_sync")
         self.write_user_query.return_value = (uuid.uuid4(), uuid.uuid4())
-
-    def checks(self, enabled: bool):
-        return patch(f"{MODULE}.settings.CONSENT_CHECKS_ENABLED", enabled)
 
     async def register_everything(self, session_id):
         self.get_last_conv.return_value = uuid.uuid4()
@@ -381,31 +374,29 @@ class TestResearchConsent(_ServiceTestBase):
         await self.dc.register_syllabus_download(session_id)
 
     async def test_without_a_yes_nothing_is_written(self):
-        self.granted.return_value = False
         session_id = uuid.uuid4()
+        # a refusal or a withdrawal, then no study joined at all
+        for choices in ([False], []):
+            with self.subTest(choices=choices):
+                self.study_choices.return_value = choices
+                await self.register_everything(session_id)
+                chat = await self.dc.register_chat_data(session_id, "q", None, "a", [])
+                with patch(f"{MODULE}.update_returned_document_click") as click:
+                    await self.dc.register_document_click(
+                        uuid.uuid4(), uuid.uuid4(), session_id
+                    )
+                self.assertEqual(chat, (None, None))
+                click.assert_not_called()
 
-        with self.checks(True):
-            await self.register_everything(session_id)
-            chat = await self.dc.register_chat_data(session_id, "q", None, "a", [])
-            with patch(f"{MODULE}.update_returned_document_click") as click:
-                await self.dc.register_document_click(
-                    uuid.uuid4(), uuid.uuid4(), session_id
-                )
-
-        self.assertEqual(chat, (None, None))
         self.assert_nothing_written()
-        click.assert_not_called()
-        self.granted.assert_called_with(self.user_id, "research")
+        self.study_choices.assert_called_with(self.user_id)
 
     async def test_with_a_yes_everything_is_written(self):
-        self.granted.return_value = True
-
-        with self.checks(True):
-            await self.register_everything(uuid.uuid4())
-            with patch(f"{MODULE}.update_returned_document_click") as click:
-                await self.dc.register_document_click(
-                    uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-                )
+        await self.register_everything(uuid.uuid4())
+        with patch(f"{MODULE}.update_returned_document_click") as click:
+            await self.dc.register_document_click(
+                uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            )
 
         self.assertEqual(self.write_user_query.call_count, 4)
         self.write_returned_docs.assert_called()
@@ -413,17 +404,8 @@ class TestResearchConsent(_ServiceTestBase):
         click.assert_called_once()
 
     async def test_a_click_without_a_session_is_skipped(self):
-        self.get_user.return_value = None
-
-        with self.checks(True):
-            with patch(f"{MODULE}.update_returned_document_click") as click:
-                await self.dc.register_document_click(uuid.uuid4(), uuid.uuid4())
+        with patch(f"{MODULE}.update_returned_document_click") as click:
+            await self.dc.register_document_click(uuid.uuid4(), uuid.uuid4())
 
         click.assert_not_called()
-
-    async def test_checks_off_does_not_look_up_the_choice(self):
-        with self.checks(False):
-            await self.register_everything(uuid.uuid4())
-
-        self.granted.assert_not_called()
-        self.assertEqual(self.write_user_query.call_count, 4)
+        self.get_user.assert_not_called()

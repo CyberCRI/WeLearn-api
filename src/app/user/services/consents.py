@@ -2,7 +2,6 @@
 
 import uuid
 
-from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from welearn_database.data.enumeration import ConsentPurpose
 
@@ -112,7 +111,7 @@ async def save_consents(
     )
 
 
-async def get_consents(request: Request, user_id: uuid.UUID) -> ConsentsResponse:
+async def get_consents(user_id: uuid.UUID) -> ConsentsResponse:
     """The choice in force of each purpose, and whether research data is collected."""
     latest = await run_in_threadpool(get_latest_consents_sync, user_id)
     purposes = ConsentPurposes(
@@ -127,7 +126,7 @@ async def get_consents(request: Request, user_id: uuid.UUID) -> ConsentsResponse
         }
     )
     # the campaign lookup is a sync query (cached)
-    data_collection = await run_in_threadpool(get_data_collection_service, request)
+    data_collection = await run_in_threadpool(get_data_collection_service)
     return ConsentsResponse(
         purposes=purposes,
         research_collection_active=await data_collection.research_collection_active(

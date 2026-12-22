@@ -562,10 +562,10 @@ ADD_CONSENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
 async def get_user_consents(request: Request) -> ConsentsResponse:
     """
     The latest choice of each purpose, null when the user (guest or account)
-    has never chosen, and whether this origin collects research data now.
+    has never chosen, and whether the user takes part in an open study.
     """
     user_id = await resolve_request_user(request)
-    return await get_consents(request, user_id)
+    return await get_consents(user_id)
 
 
 @router.post(
@@ -588,7 +588,7 @@ async def add_user_consents(
     user_id = await resolve_request_user(request)
     account = await verify_account_token(request) if data.invite_code else None
     await save_consents(user_id, data, account)
-    return await get_consents(request, user_id)
+    return await get_consents(user_id)
 
 
 @router.get(

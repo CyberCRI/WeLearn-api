@@ -9,7 +9,6 @@ config:
     PG_USER: welearn_datastack_staging
     PG_DATABASE: welearn_datastack_staging
     TIKA_URL_BASE: https://tika.k8s.lp-i.dev/
-    DATA_COLLECTION_ORIGIN_PREFIX: welearn
     SESSION_COOKIE_DOMAIN: .lp-i.xyz
     ENV: staging
     LANGSMITH_TRACING_ENABLED: "true"

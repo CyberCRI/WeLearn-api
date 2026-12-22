@@ -5944,7 +5944,7 @@
     },
     "/api/v1/user/consents": {
       "get": {
-        "description": "The latest choice of each purpose, null when the user (guest or account)\nhas never chosen, and whether this origin collects research data now.",
+        "description": "The latest choice of each purpose, null when the user (guest or account)\nhas never chosen, and whether the user takes part in an open study.",
         "operationId": "user-get_user_consents",
         "responses": {
           "200": {
