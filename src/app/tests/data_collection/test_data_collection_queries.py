@@ -177,6 +177,22 @@ class TestWriteChatAnswer(DataCollectionQueriesTestBase):
         self.assertEqual({r.document_id for r in returned}, {doc_a, doc_b})
         self.assertTrue(all(r.message_id == msg_id for r in returned))
         self.assertTrue(all(r.is_clicked is False for r in returned))
+        self.assertTrue(all(r.is_cited is None for r in returned))
+
+    def test_writes_which_docs_the_answer_cites(self):
+        doc_a, doc_b, doc_c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+        queries.write_chat_answer(
+            self.user_id,
+            "the answer [[Doc 2]](https://example.org)",
+            [_enhanced_slice(doc) for doc in (doc_a, doc_b, doc_c)],
+            uuid.uuid4(),
+            "chat",
+            cited={2},
+        )
+
+        cited = {r.document_id: r.is_cited for r in self._all(ReturnedDocument)}
+        self.assertEqual(cited, {doc_a: False, doc_b: True, doc_c: False})
 
 
 class TestWriteReturnedDocs(DataCollectionQueriesTestBase):
@@ -193,6 +209,18 @@ class TestWriteReturnedDocs(DataCollectionQueriesTestBase):
         self.assertEqual({r.document_id for r in returned}, {doc_a, doc_b})
         self.assertTrue(all(r.message_id == msg_id for r in returned))
         self.assertTrue(all(r.is_clicked is True for r in returned))
+        self.assertTrue(all(r.is_cited is None for r in returned))
+
+    def test_cited_numbers_count_from_one_in_the_docs_order(self):
+        msg_id, _ = self._add_message("chat", datetime.now())
+        doc_a, doc_b = uuid.uuid4(), uuid.uuid4()
+
+        queries.write_returned_docs(
+            msg_id, [_enhanced_slice(doc_a), _enhanced_slice(doc_b)], cited={1, 7}
+        )
+
+        cited = {r.document_id: r.is_cited for r in self._all(ReturnedDocument)}
+        self.assertEqual(cited, {doc_a: True, doc_b: False})
 
 
 class TestWriteFiltersSearch(DataCollectionQueriesTestBase):

@@ -4,6 +4,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.app.chat.services.helpers import (
     citations_removed,
+    cited_doc_numbers,
     latest_tool_docs,
     message_text,
     stringify_docs_content,
@@ -288,3 +289,22 @@ class ChatHelpersTests(TestCase):
             AIMessage(content="hi there"),
         ]
         self.assertIsNone(latest_tool_docs(messages))
+
+    def test_cited_doc_numbers_of_an_answer_without_citation(self):
+        self.assertEqual(cited_doc_numbers(""), set())
+        self.assertEqual(cited_doc_numbers("No source here, see example.org."), set())
+
+    def test_cited_doc_numbers_reads_each_checked_citation_once(self):
+        text = (
+            "Growth [[Doc 3]](https://example.org/3), degrowth "
+            "[[Doc 1]](https://example.org/1); growth again [[Doc 3]](https://example.org/3)."
+        )
+        self.assertEqual(cited_doc_numbers(text), {1, 3})
+
+    def test_cited_doc_numbers_skips_the_citations_the_check_removed(self):
+        docs = self._docs("https://example.org/1", "https://example.org/2")
+        checked = validate_citations(
+            "Kept [Doc 2]. Invented [[Doc 1]](https://invented.example/x).", docs
+        ).text
+
+        self.assertEqual(cited_doc_numbers(checked), {2})

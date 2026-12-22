@@ -126,6 +126,47 @@ class TestRegisterChatData(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result, (conversation_id, message_id))
+        mock_write_answer.assert_called_once_with(
+            user_id, "hi", [], conversation_id, "chat", None
+        )
+
+    @patch(
+        "src.app.data_collection.services.data_collection.run_in_threadpool",
+        side_effect=fake_run_in_threadpool,
+    )
+    @patch("src.app.data_collection.services.data_collection.write_chat_answer")
+    @patch("src.app.data_collection.services.data_collection.write_user_query")
+    @patch("src.app.data_collection.services.data_collection.get_user_from_session_id")
+    @patch(
+        "src.app.data_collection.services.data_collection.get_current_data_collection_campaign"
+    )
+    async def test_register_chat_data_passes_the_cited_docs_on(
+        self, mock_campaign, mock_get_user, mock_write_query, mock_write_answer, _
+    ):
+        mock_campaign.return_value = MagicMock(is_active=True)
+        user_id, conversation_id = uuid.uuid4(), uuid.uuid4()
+        mock_get_user.return_value = user_id
+        mock_write_query.return_value = (conversation_id, uuid.uuid4())
+        mock_write_answer.return_value = uuid.uuid4()
+
+        dc = DataCollection(origin="workshop.example.com")
+        await dc.register_chat_data(
+            session_id=str(uuid.uuid4()),
+            user_query="hello",
+            conversation_id=conversation_id,
+            answer_content="hi [[Doc 2]](https://example.org)",
+            sources=[],
+            cited_doc_numbers={2},
+        )
+
+        mock_write_answer.assert_called_once_with(
+            user_id,
+            "hi [[Doc 2]](https://example.org)",
+            [],
+            conversation_id,
+            "chat",
+            {2},
+        )
 
     @patch(
         "src.app.data_collection.services.data_collection.run_in_threadpool",

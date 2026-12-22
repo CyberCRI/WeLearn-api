@@ -247,6 +247,18 @@ def validate_citations(text: str, docs: Optional[List[Any]]) -> CitationValidati
     return CitationValidation(text=cleaned, removed=removed)
 
 
+def cited_doc_numbers(text: str) -> set[int]:
+    """
+    The numbers of the documents an answer cites, `[[Doc N]](url)` counting
+    from 1 in the search's order. Read it on an answer already checked by
+    `validate_citations`, where every N points to the document it links to.
+    """
+    return {
+        int(match.group("html_n") or match.group("dbl_n") or match.group("sgl_n"))
+        for match in _CITATION_RE.finditer(text or "")
+    }
+
+
 # key of a checked answer's `response_metadata` holding the citations removed
 CITATIONS_REMOVED_KEY = "citations_removed"
 

@@ -300,7 +300,24 @@ class ChatRouterTests(unittest.TestCase):
             asked_at=mock.ANY,
             sdg_filter=[6],
             corpora=None,
+            cited_doc_numbers=set(),
         )
+
+    def test_agent_records_the_docs_its_answer_cites(self):
+        self.chat.agent_message.return_value = {
+            "messages": [
+                HumanMessage(content="question"),
+                AIMessage(content="Water [[Doc 2]](https://example.org/2)."),
+            ]
+        }
+
+        response = self.client.post(
+            f"{QNA_URL}/chat/agent", json={"query": "Water?"}, headers=HEADERS
+        )
+
+        self.assertEqual(response.status_code, 200)
+        kwargs = self.data_collection.register_chat_data.await_args.kwargs
+        self.assertEqual(kwargs["cited_doc_numbers"], {2})
 
     def test_agent_records_the_question_time_before_the_answer(self):
         answered_at = []
