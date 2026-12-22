@@ -5,7 +5,6 @@ config:
   nonSensitive:
     PG_HOST: dev-lab-projects-backend.postgres.database.azure.com
     TIKA_URL_BASE: https://tika.k8s.lp-i.dev/
-    DATA_COLLECTION_ORIGIN_PREFIX: welearn
     SESSION_COOKIE_DOMAIN: .lp-i.dev
     LANGSMITH_TRACING_ENABLED: "true"
     LANGSMITH_TRACING_V2: "true"

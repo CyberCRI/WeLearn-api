@@ -1,13 +1,10 @@
-import re
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from qdrant_client.models import ScoredPoint
-from welearn_database.data.enumeration import ConsentPurpose
 from welearn_database.data.models import QuestionType
 
 from src.app.data_collection.infra.queries import (
@@ -24,46 +21,24 @@ from src.app.data_collection.infra.queries import (
 )
 from src.app.shared.domain.documents import EnhancedDocumentSlice
 from src.app.shared.domain.exceptions import SessionNotFoundError
-from src.app.shared.infra.consents import (
-    get_open_study_choices_sync,
-    has_granted_consent_sync,
-)
+from src.app.shared.infra.consents import get_open_study_choices_sync
 from src.app.shared.infra.sessions import get_user_from_session_id
-from src.app.shared.utils.dependencies import get_settings
 from src.app.shared.utils.logger import logger as utils_logger
 
 logger = utils_logger(__name__)
 
 _cache: dict[str, Any] = {"is_campaign_active": None, "expires": None}
 
-# get from setting the starts with string
-settings = get_settings()
-
 
 class DataCollection:
     """
-    Records research data while a campaign is active, for two kinds of users:
-    - every user of a workshop origin (`DATA_COLLECTION_ORIGIN_PREFIX`), with
-      their research yes while CONSENT_CHECKS_ENABLED is on;
-    - on any origin, the participants of a study: users who joined it through
-      its invitation link and whose latest research choice for it is a yes,
-      whatever CONSENT_CHECKS_ENABLED says.
+    Records research data for the participants of a study, while it is open:
+    users who joined it through its invitation link and whose latest research
+    choice for it is a yes.
     """
 
-    def __init__(self, origin: str):
+    def __init__(self):
         self.is_campaign_active = self.get_campaign_state()
-        origin_settings = settings.DATA_COLLECTION_ORIGIN_PREFIX.strip()
-
-        self.collects_by_origin = (
-            origin.startswith(origin_settings) and self.is_campaign_active
-        )
-        logger.info(
-            "data_collection: origin=%s, origin_settings=%s, is_campaign=%s, collects_by_origin=%s",
-            origin,
-            origin_settings,
-            self.is_campaign_active,
-            self.collects_by_origin,
-        )
 
     def get_campaign_state(self) -> bool:
         """Return True if a data-collection campaign is active, False otherwise.
@@ -83,29 +58,6 @@ class DataCollection:
 
         return _cache["is_campaign_active"]
 
-    async def _session_user(self, session_id: uuid.UUID | None) -> uuid.UUID:
-        """The user of the session; 401 without a session or a user."""
-        if not session_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Session ID not found",
-                    "code": "SESSION_ID_NOT_FOUND",
-                },
-            )
-
-        user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "User not found",
-                    "code": "USER_NOT_FOUND",
-                },
-            )
-        return user_id
-
     async def _open_study_choices(self, user_id: uuid.UUID) -> list[bool]:
         """The user's latest research choice for each open study they joined."""
         if not self.is_campaign_active:
@@ -115,18 +67,16 @@ class DataCollection:
 
     async def research_collection_active(self, user_id: uuid.UUID) -> bool:
         """
-        Whether research data can be collected for the user now: a workshop
-        origin, or a study they joined (whatever their choice), so they can
-        change their research choice.
+        Whether the user joined an open study (whatever their choice), so they
+        can change their research choice.
         """
-        if self.collects_by_origin:
-            return True
         return bool(await self._open_study_choices(user_id))
 
     async def _participant(self, session_id: uuid.UUID | None) -> uuid.UUID | None:
         """
-        The user of the session when they take part in an open study with a
-        yes; None otherwise, never a 401: most requests come from other users.
+        The user to record data for: the user of the session when they take
+        part in an open study with a yes; None otherwise, never a 401: most
+        requests come from other users.
         """
         if not self.is_campaign_active or not session_id:
             return None
@@ -138,32 +88,6 @@ class DataCollection:
             return None
         return user_id
 
-    async def _collected_user(self, session_id: uuid.UUID | None) -> uuid.UUID | None:
-        """
-        The user to record data for, or None to record nothing. A workshop
-        origin needs a session (401 without one).
-        """
-        if self.collects_by_origin:
-            user_id = await self._session_user(session_id)
-            if not await self._research_consent_given(user_id):
-                return None
-            return user_id
-        return await self._participant(session_id)
-
-    async def _research_consent_given(self, user_id: uuid.UUID) -> bool:
-        """
-        Whether the user's latest research choice is a yes. Always true while
-        CONSENT_CHECKS_ENABLED is off.
-        """
-        if not settings.CONSENT_CHECKS_ENABLED:
-            return True
-        granted = await run_in_threadpool(
-            has_granted_consent_sync, user_id, ConsentPurpose.RESEARCH
-        )
-        if not granted:
-            logger.info("data_collection: no research consent, nothing recorded.")
-        return granted
-
     async def register_search_data(
         self,
         session_id: uuid.UUID | None,
@@ -173,7 +97,7 @@ class DataCollection:
         corpora: list[str] | None = None,
         feature: str | None = "search",
     ) -> uuid.UUID | None:
-        user_id = await self._collected_user(session_id)
+        user_id = await self._participant(session_id)
         if user_id is None:
             logger.info("data_collection: nothing recorded for this request.")
             return None
@@ -205,7 +129,7 @@ class DataCollection:
         `user_data` is what the user sent, as the text stored in the chat_message
         row; `documents` are the sources the syllabus was built from.
         """
-        user_id = await self._collected_user(session_id)
+        user_id = await self._participant(session_id)
         if user_id is None:
             logger.info("data_collection: nothing recorded for this request.")
             return None
@@ -246,7 +170,7 @@ class DataCollection:
     async def register_syllabus_update(
         self, session_id: uuid.UUID | None, syllabus_content: str
     ) -> None:
-        user_id = await self._collected_user(session_id)
+        user_id = await self._participant(session_id)
         if user_id is None:
             logger.info("data_collection: nothing recorded for this request.")
             return None
@@ -290,7 +214,7 @@ class DataCollection:
         `cited_doc_numbers` are the `sources` the answer cites, counting from
         1: the ones the user sees among all the search returned.
         """
-        user_id = await self._collected_user(session_id)
+        user_id = await self._participant(session_id)
         if user_id is None:
             logger.info("data_collection: nothing recorded for this request.")
             return None, None
@@ -325,14 +249,7 @@ class DataCollection:
         session_id: uuid.UUID | None = None,
         thread_id: uuid.UUID | None = None,
     ) -> None:
-        if self.collects_by_origin:
-            if settings.CONSENT_CHECKS_ENABLED:
-                # no 401 here, as before: a click without a session is just not
-                # recorded
-                user_id = await run_in_threadpool(get_user_from_session_id, session_id)
-                if not user_id or not await self._research_consent_given(user_id):
-                    return
-        elif await self._participant(session_id) is None:
+        if await self._participant(session_id) is None:
             return
 
         logger.info("data_collection is enabled. Registering document click.")
@@ -344,7 +261,7 @@ class DataCollection:
             logger.info("data_collection: no returned document matches the click.")
 
     async def register_syllabus_download(self, session_id: uuid.UUID | None) -> None:
-        user_id = await self._collected_user(session_id)
+        user_id = await self._participant(session_id)
         if user_id is None:
             logger.info("data_collection: nothing recorded for this request.")
             return
@@ -383,8 +300,5 @@ class DataCollection:
         )
 
 
-def get_data_collection_service(request: Request) -> DataCollection:
-    origin = request.headers.get("origin", "")
-    stripped_origin = re.sub(r"https?://www\.|https?://", "", origin).strip("/")
-
-    return DataCollection(origin=stripped_origin)
+def get_data_collection_service() -> DataCollection:
+    return DataCollection()

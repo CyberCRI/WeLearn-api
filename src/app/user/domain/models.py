@@ -229,7 +229,7 @@ class ConsentPurposes(BaseModel):
     replay: ConsentState | None = None
     # content loaded from a third party, such as The Conversation
     third_party_content: ConsentState | None = None
-    # research collection during workshops
+    # research collection for a study
     research: ConsentState | None = None
     # the institution and role given on the first visit
     profile: ConsentState | None = None
@@ -237,9 +237,8 @@ class ConsentPurposes(BaseModel):
 
 class ConsentsResponse(BaseModel):
     purposes: ConsentPurposes
-    # whether research data can be collected for the user now (a workshop origin
-    # during a campaign, or an open study the user joined through its
-    # invitation), so the client knows whether to show the research choice
+    # whether the user joined an open study through its invitation, so the
+    # client knows whether to show the research choice
     research_collection_active: bool
 
 

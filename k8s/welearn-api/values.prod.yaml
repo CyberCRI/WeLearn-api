@@ -5,7 +5,6 @@ config:
   nonSensitive:
     PG_HOST: prod-prod-projects-backend.postgres.database.azure.com
     TIKA_URL_BASE: https://tika.k8s.lp-i.org/
-    DATA_COLLECTION_ORIGIN_PREFIX: workshop
     ENV: production
     SESSION_COOKIE_DOMAIN: learningplanetinstitute.org
     LANGSMITH_TRACING_ENABLED: "true"
